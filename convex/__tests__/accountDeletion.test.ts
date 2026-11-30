@@ -452,6 +452,9 @@ const PERSONAL_ROW_SEEDERS: Record<
   userDashboardTabVersionFloors: (ctx, userId, _email, now) => ctx.db.insert("userDashboardTabVersionFloors", {
     userId, variant: "coverage", version: 1, updatedAt: now,
   }),
+  emailEngagementEvents: (ctx, userId, _email, now) => ctx.db.insert("emailEngagementEvents", {
+    webhookEventId: `msg-${userId}`, userId, kind: "brief", eventType: "email.clicked", occurredAt: now,
+  }),
   billingEmailUpdateAttempts: (ctx, userId, _email, now) => ctx.db.insert("billingEmailUpdateAttempts", {
     userId, attemptedAt: now,
   }),
@@ -501,6 +504,9 @@ const PERSONAL_ROW_SEEDERS: Record<
   }),
   checkoutSessionEvents: (ctx, userId, _email, now) => ctx.db.insert("checkoutSessionEvents", {
     userId, productId: "pdt_coverage", anonymous: false, occurredAt: now,
+  }),
+  checkoutRecoveryEmails: (ctx, userId, _email, now) => ctx.db.insert("checkoutRecoveryEmails", {
+    userId, step: "d1", episodeAt: now, productId: "pdt_coverage", status: "sent", claimedAt: now, sentAt: now,
   }),
   followedCountriesUserMeta: (ctx, userId, _email, now) => ctx.db.insert("followedCountriesUserMeta", {
     userId, count: 1, updatedAt: now,

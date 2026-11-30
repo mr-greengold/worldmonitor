@@ -183,6 +183,7 @@
 *Could not find public function for 'companyMonitoring/orchestration:scheduleAccountWork'*
 *Could not find public function for 'companyMonitoring/orchestration:scheduleCompanySources'*
 *Could not find public function for 'contactMessages:submit'*
+*Could not find public function for 'emailEngagement:recordEmailEngagement'*
 *Could not find public function for 'emailSuppressions:bulkSuppress'*
 *Could not find public function for 'emailSuppressions:clearSoftBounces'*
 *Could not find public function for 'emailSuppressions:isEmailSuppressed'*
@@ -303,6 +304,14 @@
 *Could not find public function for 'payments/checkout:internalCreateCheckout'*
 *Could not find public function for 'payments/checkoutRateLimitAlarm:recordCheckoutRateLimited'*
 *Could not find public function for 'payments/checkoutRateLimitAlarm:recordCheckoutTimedOut'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:abandonCheckoutRecoveryClaim'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:getCheckoutRecoveryContext'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:markCheckoutRecoverySent'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:previewCheckoutRecovery'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:releaseCheckoutRecoveryClaim'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:runCheckoutRecoveryScan'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:sendCheckoutRecoveryEmail'*
+*Could not find public function for 'payments/checkoutRecoveryEmails:storeCheckoutRecoveryPayload'*
 *Could not find public function for 'payments/checkoutSessionLog:countCheckoutSessions'*
 *Could not find public function for 'payments/checkoutSessionLog:recordCheckoutSessionCreated'*
 *Could not find public function for 'payments/repairStaleOnHoldDerivedState:run'*
@@ -320,6 +329,7 @@
 *Could not find public function for 'payments/subscriptionEmails:sendReactivationEmail'*
 *Could not find public function for 'payments/subscriptionEmails:sendSubscriptionEmails'*
 *Could not find public function for 'payments/subscriptionEmails:wasDunningStepSent'*
+*Could not find public function for 'payments/subscriptionHelpers:backfillAddonPlanEntitlements'*
 *Could not find public function for 'payments/subscriptionHelpers:recomputeEntitlementForUser'*
 *Could not find public function for 'payments/subscriptionHelpers:reconcileBusinessProGrants'*
 *Could not find public function for 'payments/subscriptionHelpers:revokeBusinessProGrantsIfNotCovering'*
@@ -340,6 +350,9 @@
 *Could not find public function for 'payments/webhookMutations:resolveWebhookFailure'*
 *Could not find public function for 'registerInterest:register'*
 *Could not find public function for 'registerInterest:registerUserReferralCode'*
+*Could not find public function for 'signupHealth:checkSignupCollapse'*
+*Could not find public function for 'signupHealth:claimSignupCheck'*
+*Could not find public function for 'signupHealth:confirmSignupNotice'*
 *Could not find public function for 'telegramPairingTokens:cleanupExpired'*
 *Could not find public function for 'userPreferences:getPreferencesByUserId'*
 *Could not find public function for 'userPreferences:pruneStaleWriteRateLimits'*

@@ -5,6 +5,7 @@ import {
   agentFeedbackKindValidator,
   agentFeedbackStatusValidator,
 } from "./lib/agentFeedbackValidators";
+import { signupAlertEpisodeFields, signupPendingNoticeValidator } from "./lib/signupAlertValidators";
 import {
   channelTypeValidator,
   digestModeValidator,
@@ -1024,6 +1025,12 @@ export default defineSchema({
     planKey: v.string(),
     features: entitlementFeaturesValidator,
     validUntil: v.number(),
+    // Other paid sources the user holds beside `planKey` (e.g. Pro Business
+    // next to an API plan), each with the end of the access it grants. The
+    // read path adds the features of those still live
+    // (convex/lib/entitlements.ts mergeEntitlementFeatures); `features` above
+    // stays the `planKey` plan's own.
+    addonPlans: v.optional(v.array(v.object({ planKey: v.string(), validUntil: v.number() }))),
     // Optional complimentary-entitlement floor. When set and in the future,
     // subscription.expired events skip the normal downgrade-to-free so
     // goodwill credits outlive Dodo subscription cancellations.
@@ -1285,7 +1292,22 @@ export default defineSchema({
   })
     .index("by_userId", ["userId"])
     .index("by_normalizedEmail", ["normalizedEmail"])
-    .index("by_localePrimary", ["localePrimary"]),
+    .index("by_localePrimary", ["localePrimary"])
+    // New accounts per window, for the sign-up collapse alarm (#11546).
+    .index("by_firstSeenAt", ["firstSeenAt"]),
+
+  // One row: the sign-up collapse alarm's episode state (convex/signupHealth.ts).
+  // Written only after the alert email is sent, so a failed send retries.
+  signupAlertState: defineTable({
+    key: v.literal("global"),
+    ...signupAlertEpisodeFields,
+    lastCheckedAt: v.number(),
+    lastCurrent: v.number(),
+    lastBaseline: v.number(),
+    // The email decided but not yet confirmed sent, with its Idempotency-Key
+    // and the episode state it applies once confirmed.
+    pendingNotice: v.optional(signupPendingNoticeValidator),
+  }).index("by_key", ["key"]),
 
   // Durable DSAR tombstone for a Clerk subject. Personal Convex rows are
   // deleted or anonymized by `convex/accountDeletion`; Company Monitoring
@@ -1552,6 +1574,57 @@ export default defineSchema({
   })
     .index("by_occurredAt", ["occurredAt"])
     .index("by_user", ["userId"]),
+
+  // Checkout recovery send ledger (#4815): one row per recovery email for one
+  // unfinished-checkout episode. `episodeAt` is the first checkout session of
+  // the episode. The scan inserts the row as `claimed` before it schedules
+  // the send, so overlapping ticks cannot schedule a second one. The send
+  // stores the email on the claim, posts it, and marks the row `sent`, which
+  // clears the stored email; a claim whose email is no longer wanted is
+  // deleted. An unsettled claim is sent again from what is stored. See
+  // payments/checkoutRecoveryEmails.ts.
+  checkoutRecoveryEmails: defineTable({
+    userId: v.string(),
+    step: v.union(v.literal("d1"), v.literal("d2")),
+    episodeAt: v.number(),
+    // The Dodo product the email's button opens.
+    productId: v.string(),
+    // held: due, waiting on something temporary. claimed: send scheduled.
+    // sent: Resend accepted it. abandoned: will never be sent, kept for the cap.
+    status: v.union(v.literal("held"), v.literal("claimed"), v.literal("sent"), v.literal("abandoned")),
+    // When the row was claimed, or first held.
+    claimedAt: v.number(),
+    // Held rows only: when the step's send window closes.
+    expiresAt: v.optional(v.number()),
+    // When the send was last scheduled. Absent on rows from before it existed.
+    attemptAt: v.optional(v.number()),
+    // The exact email, kept from the first attempt until Resend accepts it,
+    // so every retry under the idempotency key is the same request.
+    payload: v.optional(
+      v.object({
+        to: v.string(),
+        subject: v.string(),
+        html: v.string(),
+        text: v.string(),
+        unsubscribeUrl: v.union(v.string(), v.null()),
+        // No longer written or read. The owner notice that used them was
+        // removed; they stay optional so a claim stored while it existed
+        // still validates. Before dropping them, confirm no `claimed` row
+        // still carries a `payload`: sending or abandoning a claim clears
+        // it, but abandoning runs in capped batches on the 15-minute scan,
+        // so elapsed time alone is not proof.
+        planName: v.optional(v.string()),
+        price: v.optional(v.string()),
+        ctaUrl: v.optional(v.string()),
+      }),
+    ),
+    sentAt: v.optional(v.number()),
+  })
+    .index("by_user_episode", ["userId", "episodeAt"])
+    // D2 is due a day after D1 was sent; a claim that never sent has no sentAt.
+    .index("by_step_sentAt", ["step", "sentAt"])
+    // The scan's read of rows still in flight (held, claimed), oldest first.
+    .index("by_status_claimedAt", ["status", "claimedAt"]),
 
   productPlans: defineTable({
     dodoProductId: v.string(),
@@ -2169,6 +2242,23 @@ export default defineSchema({
     suppressedAt: v.number(),
     source: v.optional(v.string()),
   }).index("by_normalized_email", ["normalizedEmail"]),
+
+  // Opens are inflated by mail privacy proxies, so read clicks as the signal.
+  emailEngagementEvents: defineTable({
+    webhookEventId: v.string(),
+    userId: v.string(),
+    kind: v.union(
+      v.literal("brief"),
+      v.literal("alert"),
+      v.literal("digest"),
+      v.literal("checkout_recovery"),
+    ),
+    eventType: v.union(v.literal("email.opened"), v.literal("email.clicked")),
+    emailMessageId: v.optional(v.string()),
+    occurredAt: v.number(),
+  })
+    .index("by_webhookEventId", ["webhookEventId"])
+    .index("by_userId", ["userId", "occurredAt"]),
 
   // Soft-bounce strike log feeding emailSuppressions. One row per address per
   // Resend message that came back as a Transient or Undetermined bounce.

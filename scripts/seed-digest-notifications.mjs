@@ -52,6 +52,7 @@ const { Resend } = require('resend');
 const { normalizeResendSender } = require('./lib/resend-from.cjs');
 const {
   appendUnsubscribeText,
+  engagementTagsFor,
   injectUnsubscribeFooterHtml,
   listUnsubscribeHeaders,
   unsubscribeUrlFor,
@@ -1383,6 +1384,7 @@ async function sendEmail(email, subject, text, html, channel = null, occurrence 
     text: appendUnsubscribeText(text, unsubscribeUrl, label),
     html: injectUnsubscribeFooterHtml(html, unsubscribeUrl, label),
     headers: listUnsubscribeHeaders(unsubscribeUrl),
+    tags: engagementTagsFor(channel, 'brief'),
   };
   // sendResendEmail bounds the call at 10s. A send Resend accepted but answered
   // late reads as a failure, so last-sent stays unwritten and the next tick

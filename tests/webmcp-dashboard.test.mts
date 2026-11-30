@@ -52,7 +52,7 @@ const EXPECTED_VARIANT_DEFAULT_SNAPSHOTS: Record<DashboardVariant, {
   enabled: number;
   sha256: string;
 }> = {
-  full: { total: 114, enabled: 87, sha256: 'c19e877ac9fe17e74d3d604760c6a8a073d2f4c01e4885141fcc6652165a780a' },
+  full: { total: 115, enabled: 87, sha256: '24e58588b8be700a396b561a8780be7a5f3b64eba3f149ca526f8bd10f17db27' },
   tech: { total: 41, enabled: 38, sha256: '43d7c788ff599baae171f7f46532653370e03ca4d322a8e6614f9f0a1cee5045' },
   finance: { total: 69, enabled: 60, sha256: 'bb4ad5038f29080ee1631ebce59596da8ef9ae6f88932f0a4e06b1087be141b7' },
   commodity: { total: 36, enabled: 33, sha256: 'cc9e0b178dec33dff354a1eea95b5b215302fc7ce685b3d92b82a356df6d6bee' },
@@ -575,6 +575,31 @@ describe('WebMCP live dashboard bindings', () => {
     assert.equal(result.ok, true);
     assert.equal(showCalls, 1);
   });
+
+  for (const failed of [true, false]) {
+    it(`${failed ? 'denies' : 'rethrows'} a map action when renderer readiness rejects ${failed ? 'after' : 'without'} a renderer failure`, async () => {
+      const ctx = makeContext();
+      (ctx.map as unknown as { hasRendererFailed: () => boolean }).hasRendererFailed = () => failed;
+      const pending = runDashboardActionBinding(
+        ctx,
+        { type: 'set_map_mode', mode: '2d' },
+        {
+          waitForUiReady: () => Promise.resolve(),
+          waitForMapReady: () => Promise.reject(new Error('SVG chunk unavailable')),
+          applierOptions,
+          syncUrlStateNow: () => {},
+        },
+      );
+      if (!failed) {
+        await assert.rejects(pending, /SVG chunk unavailable/);
+        return;
+      }
+      const result = await pending;
+      assert.equal(result.ok, false);
+      assert.equal(result.status, 'denied');
+      assert.equal(result.reason, 'map_unavailable');
+    });
+  }
 
   it('returns invalid actions without waiting for concrete renderer readiness', async () => {
     let rendererReadyCalls = 0;

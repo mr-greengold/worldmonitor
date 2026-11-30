@@ -414,6 +414,8 @@ const BOOTSTRAP_KEYS = {
 // aggregate is cleanly absent. Include both fallback keys in the same health
 // sweep so the canadaAlerts probe grades the data clients actually receive.
 const STANDALONE_KEYS = {
+  // Headline framing labels (scripts/seed-media-framing.mjs), read by ListMediaPerspective.
+  mediaFraming: 'news:media-framing:v1:index',
   ukmtoIncidents: 'maritime:ukmto-incidents:v1',
   // ICESat-2 strategic reservoir levels (scripts/seed-reservoir-levels.mjs). Served by
   // /api/climate/v1/list-reservoir-levels with no dashboard consumer yet.
@@ -735,6 +737,9 @@ const STANDALONE_KEYS = {
   airTrafficHistory:        'seed-meta:aviation:traffic-history',
   // The same series from Wingbits receivers, kept apart as a cross-check.
   airTrafficHistoryWingbits: 'seed-meta:aviation:traffic-history-wingbits',
+  // The departure-collapse detector (scripts/shared/air-traffic-detector.cjs):
+  // the relay advances this heartbeat after each run that saved its state.
+  airTrafficDetector:       'seed-meta:aviation:traffic-detector',
   resilienceStaticIndex:    'resilience:static:index:v1',
   resilienceStaticFao:      'resilience:static:fao',
   // USDA PSD food stocks + FAOSTAT production fill (#6440). RPC/MCP only —
@@ -1130,6 +1135,13 @@ const SEED_META = {
       issue: 7489,
       activationKey: 'seed-activated:prediction:markets-country-index',
     },
+  },
+  // 30-min cron; four missed runs before STALE. The Railway service lands
+  // planned (#11384); health stays soft until the first publish sets the marker.
+  mediaFraming: {
+    key: 'seed-meta:news:media-framing', maxStaleMin: 120,
+    activationKey: 'seed-activated:news:media-framing',
+    cutover: { mode: 'activation-marker', fromKey: null, issue: 11384, activationKey: 'seed-activated:news:media-framing' },
   },
   newsInsights:     {
     key: 'seed-meta:news:insights',
@@ -2568,6 +2580,27 @@ const SEED_META = {
       activationKey: 'seed-activated:aviation:traffic-history-wingbits',
     },
   },
+  // Runs after every OpenSky point, so 20 minutes is three missed runs plus
+  // margin, the same as airTrafficHistory. recordCount is the markets still
+  // able to raise a collapse; a market blind for an hour of busy bins (its
+  // feed or coverage check failing) drops out and health reads COVERAGE_PARTIAL.
+  // With every market blind, recordCount 0 reads EMPTY_DATA: the detector can
+  // raise a collapse nowhere. Its records count checks, not data a reader is
+  // served, so no warning is contained behind them.
+  airTrafficDetector: {
+    key: 'seed-meta:aviation:traffic-detector',
+    maxStaleMin: 20,
+    minRecordCount: 6,
+    recordsAreDiagnostics: true,
+    firstPublicationMaxWaitMin: 60,
+    activationKey: 'seed-activated:aviation:traffic-detector',
+    cutover: {
+      mode: 'activation-marker',
+      fromKey: null,
+      issue: 10719,
+      activationKey: 'seed-activated:aviation:traffic-detector',
+    },
+  },
   productCatalog:    { key: 'seed-meta:product-catalog',               maxStaleMin: 1080 }, // relay loop every 6h; 1080 = 18h = 3x interval
   vpdTrackerRealtime:   { key: 'seed-meta:health:vpd-tracker',         maxStaleMin: 2880 }, // daily seed (0 2 * * *); 2880min = 48h = 2x interval
   vpdTrackerHistorical: { key: 'seed-meta:health:vpd-tracker',         maxStaleMin: 2880 }, // shares seed-meta key with vpdTrackerRealtime (same run)
@@ -3093,6 +3126,9 @@ const ON_DEMAND_KEYS = new Set([
   // unactionable EMPTY/CRIT for up to a day. seed-cbr-rates.mjs SETs the durable
   // marker after its first successful publish; from then on it is strict forever.
   'cbrRates',
+  // Same bridge: the reader ships before the seed-media-framing Railway service
+  // exists. seed-media-framing.mjs SETs the marker after its first publish.
+  'mediaFraming',
   // Same bridge for IOM DTM: the reader ships before seed-bundle-health's next
   // daily tick publishes. seed-dtm-displacement.mjs SETs the marker after its
   // first successful publish.
@@ -3225,6 +3261,7 @@ const ON_DEMAND_KEYS = new Set([
   'pizzintHistory',
   'airTrafficHistory', // empty until the relay's first ok point after deploy
   'airTrafficHistoryWingbits', // empty until the relay's first ok Wingbits point after deploy
+  'airTrafficDetector', // empty until the relay's first detector run after deploy
   'riskScoresHistory', // first fresh leader build atomically activates daily history
   'ciiEconomicStress', // pending until the first economic publication
   'ciiStructuralPrior', // pending until the first complete prior publication
@@ -3327,6 +3364,7 @@ const ACTIVATION_MARKERS = {
   // Written with the first ok point (scripts/shared/air-traffic-history.cjs).
   airTrafficHistory: SEED_META.airTrafficHistory.activationKey,
   airTrafficHistoryWingbits: SEED_META.airTrafficHistoryWingbits.activationKey,
+  airTrafficDetector: SEED_META.airTrafficDetector.activationKey,
   riskScoresHistory: SEED_META.riskScoresHistory.activationKey,
   ciiStructuralPrior: SEED_META.ciiStructuralPrior.activationKey,
   ciiEconomicStress: SEED_META.ciiEconomicStress.activationKey,
@@ -3337,6 +3375,7 @@ const ACTIVATION_MARKERS = {
   // Written by scripts/seed-cbr-rates.mjs (CBR_ACTIVATION_KEY) in runSeed's
   // afterPublish hook, so it exists only once a real table has been published.
   cbrRates: 'seed-activated:economic:cbr-rates',
+  mediaFraming: SEED_META.mediaFraming.activationKey,
   // Written by scripts/seed-dtm-displacement.mjs in runSeed's afterPublish hook.
   dtmDisplacement: SEED_META.dtmDisplacement.activationKey,
   // Written by scripts/seed-idmc-idu-displacement.mjs in runSeed's afterPublish hook.
@@ -3824,6 +3863,7 @@ const MISSING_DATA_IS_FAILURE_KEYS = new Set([
 // Keys where a present payload with meta recordCount=0 is valid, but the data
 // key itself must still exist. Do not use this set in the missing-key branch.
 const ZERO_RECORD_DATA_OK_KEYS = new Set([
+  'mediaFraming',
   'fuelShortages',
   'ukmtoIncidents',
   ...EMPTY_DATA_OK_KEYS,
