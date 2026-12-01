@@ -688,7 +688,10 @@
       "sentAlerts": "Výstrahy odeslané vám",
       "sentAlertTime": "Odesláno {{time}}",
       "trySearching": "Zkuste vyhledat",
-      "searchAllIntel": "Hledat ve všech datech"
+      "searchAllIntel": "Hledat ve všech datech",
+      "countryBrief": "Přehled země",
+      "oilEnergy": "Ropa a energie",
+      "popularSearches": "Oblíbená hledání"
     },
     "signal": {
       "title": "ZPRAVODAJSKÉ ZJIŠTĚNÍ",
@@ -2077,7 +2080,8 @@
       "closePanel": "Zavřít panel",
       "collapsePanel": "Sbalit panel",
       "expandPanel": "Rozbalit panel",
-      "addPanel": "Přidat panel"
+      "addPanel": "Přidat panel",
+      "addPanelsMore": "Přidat panely (zbývá: {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Popisky mapy aktuálně používají angličtinu jako náhradní jazyk pro vietnamštinu."
@@ -3477,6 +3481,9 @@
       "noOutletFromRegion": "Žádné médium z oblasti {{region}} v tomto období neinformovalo o zemi {{country}}.",
       "intlOrganisations": "Mezinárodní organizace",
       "checkingPlan": "Ověřování vašeho tarifu…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Tvůrce widgetů se nepodařilo otevřít. Znovu načtěte stránku a zkuste to prosím znovu."
     }
   },
   "popups": {

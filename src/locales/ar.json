@@ -694,7 +694,10 @@
       "sentAlerts": "التنبيهات المرسلة إليك",
       "sentAlertTime": "تم الإرسال {{time}}",
       "trySearching": "جرّب البحث",
-      "searchAllIntel": "ابحث في كل المعلومات"
+      "searchAllIntel": "ابحث في كل المعلومات",
+      "countryBrief": "ملخص البلد",
+      "oilEnergy": "النفط والطاقة",
+      "popularSearches": "عمليات البحث الشائعة"
     },
     "signal": {
       "title": "نتيجة استخباراتية",
@@ -1957,7 +1960,8 @@
       "closePanel": "إغلاق اللوحة",
       "collapsePanel": "طي اللوحة",
       "expandPanel": "توسيع اللوحة",
-      "addPanel": "إضافة لوحة"
+      "addPanel": "إضافة لوحة",
+      "addPanelsMore": "إضافة لوحات ({{count}} أخرى)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "تسميات الخريطة تعود حاليًا إلى الإنجليزية للفيتنامية."
@@ -3521,6 +3525,9 @@
       "noOutletFromRegion": "لم تغطِّ أي وسيلة إعلام من {{region}} {{country}} في هذه الفترة.",
       "intlOrganisations": "المنظمات الدولية",
       "checkingPlan": "جارٍ التحقق من خطتك…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "تعذر فتح منشئ الأدوات. أعد تحميل الصفحة وحاول مرة أخرى."
     }
   },
   "popups": {

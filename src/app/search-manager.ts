@@ -45,7 +45,9 @@ import { STOCK_EXCHANGES, FINANCIAL_CENTERS, CENTRAL_BANKS, COMMODITY_HUBS } fro
 import { trackSearchResultSelected, trackCountrySelected } from '@/services/analytics';
 import { getCurrentLanguage, t } from '@/services/i18n';
 import { formatTime, saveToStorage, setTheme } from '@/utils';
+import { timeRangeCutoff } from '@/utils/time-range';
 import { withTimeout } from '@/utils/with-timeout';
+import { effectivePubDateMs } from '@/services/feed-date';
 import { CountryIntelManager } from '@/app/country-intel';
 import type { PositionSample } from '@/services/aviation';
 import { fetchAircraftPositions } from '@/services/aviation';
@@ -798,16 +800,45 @@ export class SearchManager implements AppModule {
       .some((element) => element.dataset.panel === panelId);
   }
 
+  private hasDeferredPanelTarget(panelId: string): boolean {
+    if (typeof document === 'undefined') return false;
+    return [...document.querySelectorAll<HTMLElement>('[data-panel][data-deferred-panel]')]
+      .some((element) => element.dataset.panel === panelId);
+  }
+
+  private isNewsItemInCurrentTimeRange(item: NewsItem): boolean {
+    const range = this.ctx.currentTimeRange;
+    if (!range || range === 'all') return true;
+    const cutoff = timeRangeCutoff(range);
+    return cutoff === null || effectivePubDateMs(item) >= cutoff;
+  }
+
   private resolveExecutableNewsPanel(
     link: string,
-  ): [string, AppContext['newsPanels'][string]] | null {
-    for (const [panelId, panel] of Object.entries(this.ctx.newsPanels)) {
+  ): [string, AppContext['newsPanels'][string] | null] | null {
+    const categoryMap = this.ctx.newsCategoryPanelKeys;
+    for (const [categoryKey, panel] of Object.entries(this.ctx.newsPanels)) {
+      const panelId = categoryMap?.get(categoryKey) ?? categoryKey;
       if (
         this.ctx.panelSettings[panelId]?.enabled === true
         && this.hasLivePanelTarget(panelId)
         && panel.hasNewsItem(link)
       ) {
         return [panelId, panel];
+      }
+    }
+    for (const [categoryKey, items] of Object.entries(this.ctx.newsByCategory ?? {})) {
+      if (this.ctx.newsPanels[categoryKey]) continue;
+      if (!Array.isArray(items)) continue;
+      const matchingItem = items.find((item) => item.link === link && this.isNewsItemInCurrentTimeRange(item));
+      if (!matchingItem) continue;
+      const panelId = categoryMap ? categoryMap.get(categoryKey) : categoryKey;
+      if (!panelId) continue;
+      if (
+        this.ctx.panelSettings[panelId]?.enabled === true
+        && this.hasDeferredPanelTarget(panelId)
+      ) {
+        return [panelId, null];
       }
     }
     return null;
@@ -1072,6 +1103,10 @@ export class SearchManager implements AppModule {
 
     const seen = new Set(liveItems.map((item) => item.id.toUpperCase()));
     const staticItems: { id: string; title: string; subtitle: string; searchText?: string; data: unknown }[] = [];
+    // searchText keeps the English category so it still matches under a translated subtitle.
+    const marketsLabel = t('panels.markets', { defaultValue: 'Markets' });
+    const commoditiesLabel = t('header.panelCatCommodities', { defaultValue: 'Commodities' });
+    const cryptoLabel = t('panels.crypto', { defaultValue: 'Crypto' });
     for (const sym of MARKET_SYMBOLS) {
       const key = sym.symbol.toUpperCase();
       if (seen.has(key)) continue;
@@ -1079,8 +1114,8 @@ export class SearchManager implements AppModule {
       staticItems.push({
         id: sym.symbol,
         title: `${sym.display} - ${sym.name}`,
-        subtitle: 'Markets',
-        searchText: `${sym.symbol} ${sym.display} ${sym.name}`,
+        subtitle: marketsLabel,
+        searchText: `${sym.symbol} ${sym.display} ${sym.name} Markets`,
         data: { symbol: sym.symbol, name: sym.name },
       });
     }
@@ -1091,8 +1126,8 @@ export class SearchManager implements AppModule {
       staticItems.push({
         id: comm.symbol,
         title: `${comm.display} - ${comm.name}`,
-        subtitle: 'Commodities',
-        searchText: `${comm.symbol} ${comm.display} ${comm.name}`,
+        subtitle: commoditiesLabel,
+        searchText: `${comm.symbol} ${comm.display} ${comm.name} Commodities`,
         data: { symbol: comm.symbol, name: comm.name },
       });
     }
@@ -1103,8 +1138,8 @@ export class SearchManager implements AppModule {
       staticItems.push({
         id: meta.symbol,
         title: `${meta.symbol} - ${meta.name}`,
-        subtitle: 'Crypto',
-        searchText: `${id} ${meta.symbol} ${meta.name}`,
+        subtitle: cryptoLabel,
+        searchText: `${id} ${meta.symbol} ${meta.name} Crypto`,
         data: { symbol: meta.symbol, name: meta.name },
       });
     }

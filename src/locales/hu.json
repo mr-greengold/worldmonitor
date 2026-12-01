@@ -751,7 +751,10 @@
       "sentAlerts": "Önnek küldött értesítések",
       "sentAlertTime": "Elküldve: {{time}}",
       "trySearching": "Próbáljon rákeresni",
-      "searchAllIntel": "Keresés az összes adatban"
+      "searchAllIntel": "Keresés az összes adatban",
+      "countryBrief": "Országösszefoglaló",
+      "oilEnergy": "Olaj és energia",
+      "popularSearches": "Népszerű keresések"
     },
     "signal": {
       "title": "INTELLIGENCIA TALÁLAT",
@@ -2422,7 +2425,8 @@
       "closePanel": "Panel bezárása",
       "collapsePanel": "Panel összecsukása",
       "expandPanel": "Panel kiterjesztése",
-      "addPanel": "Panel hozzáadása"
+      "addPanel": "Panel hozzáadása",
+      "addPanelsMore": "Panelek hozzáadása (még {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "A térképcímkék jelenleg angolra esnek vissza a vietnámi nyelvben."
@@ -3502,6 +3506,9 @@
       "noOutletFromRegion": "Ebben az időszakban egyetlen {{region}} régióbeli médium sem számolt be erről: {{country}}.",
       "intlOrganisations": "Nemzetközi szervezetek",
       "checkingPlan": "Az előfizetés ellenőrzése…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "A Widget szerkesztőt nem sikerült megnyitni. Töltsd újra az oldalt, és próbáld újra."
     }
   },
   "popups": {

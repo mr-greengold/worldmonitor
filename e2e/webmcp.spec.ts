@@ -26,14 +26,17 @@ const DASHBOARD_TOOL_NAMES = [
   'openSearch',
   'open_alerts',
   'open_dashboard_panel',
+  'open_investigation',
   'open_mission_picker',
   'open_search_result',
   'open_settings',
   'open_sign_in',
+  'pin_investigation_panel',
   'rename_dashboard_tab',
   'search_dashboard',
   'select_dashboard_tab',
   'set_country_followed',
+  'set_investigation_tripwire',
   'set_map_layers',
   'set_map_mode',
   'set_map_view',
@@ -42,6 +45,7 @@ const DASHBOARD_TOOL_NAMES = [
   'set_panel_fullscreen',
   'set_time_range',
   'switch_monitor',
+  'vote_investigation',
 ];
 const HOMEPAGE_TOOL_NAMES = [
   'get_country_scorecard',
@@ -461,6 +465,8 @@ test('persists a first-session panel move through reload', async ({ page }) => {
   await installSignalCapableModelContext(page);
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
   await waitForDashboardTools(page);
+  const liveNewsPanel = page.locator('#panelsGrid > .panel[data-panel="live-news"]');
+  await liveNewsPanel.scrollIntoViewIfNeeded();
   await expect(page.locator(
     '#panelsGrid > .panel[data-panel="live-news"]:not([data-deferred-panel])',
   )).toBeVisible({ timeout: 60_000 });
@@ -1853,6 +1859,10 @@ test.describe('top-level WebMCP dashboard contract', () => {
     await expect(page.locator('#panelsGrid > .panel[data-panel]').first()).toBeAttached({
       timeout: 60_000,
     });
+    const liveNewsPanel = page.locator('#panelsGrid > .panel[data-panel="live-news"]');
+    if (await liveNewsPanel.count() > 0) {
+      await liveNewsPanel.scrollIntoViewIfNeeded();
+    }
 
     await expect.poll(async () => {
       const layout = await readFullPanelLayout(page);

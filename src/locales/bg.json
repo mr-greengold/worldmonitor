@@ -682,7 +682,10 @@
       "sentAlerts": "Получени известия",
       "sentAlertTime": "Изпратено {{time}}",
       "trySearching": "Опитайте да потърсите",
-      "searchAllIntel": "Търсене във всички данни"
+      "searchAllIntel": "Търсене във всички данни",
+      "countryBrief": "Обзор на страната",
+      "oilEnergy": "Петрол и енергия",
+      "popularSearches": "Популярни търсения"
     },
     "signal": {
       "title": "РАЗУЗНАВАТЕЛНА НАХОДКА",
@@ -2086,7 +2089,8 @@
       "closePanel": "Затворете панела",
       "collapsePanel": "Свийте панела",
       "expandPanel": "Разширете панела",
-      "addPanel": "Добавяне на панел"
+      "addPanel": "Добавяне на панел",
+      "addPanelsMore": "Добавяне на панели (още {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Надписите на картата засега са на английски за виетнамски."
@@ -3433,6 +3437,9 @@
       "noOutletFromRegion": "Никоя медия от {{region}} не е отразила {{country}} в този период.",
       "intlOrganisations": "Международни организации",
       "checkingPlan": "Проверка на вашия план…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Конструкторът на уиджети не можа да бъде отворен. Презаредете страницата и опитайте отново."
     }
   },
   "popups": {

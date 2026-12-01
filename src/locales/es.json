@@ -685,7 +685,10 @@
       "sentAlerts": "Alertas enviadas",
       "sentAlertTime": "Enviada {{time}}",
       "trySearching": "Prueba a buscar",
-      "searchAllIntel": "Buscar en toda la intel"
+      "searchAllIntel": "Buscar en toda la intel",
+      "countryBrief": "Resumen del país",
+      "oilEnergy": "Petróleo y energía",
+      "popularSearches": "Búsquedas populares"
     },
     "signal": {
       "title": "ENCUENTRO DE INTELIGENCIA",
@@ -2039,7 +2042,8 @@
       "closePanel": "Cerrar panel",
       "collapsePanel": "Contraer panel",
       "expandPanel": "Expandir panel",
-      "addPanel": "Añadir panel"
+      "addPanel": "Añadir panel",
+      "addPanelsMore": "Añadir paneles ({{count}} más)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Las etiquetas del mapa actualmente recurren al inglés para el vietnamita."
@@ -3455,6 +3459,9 @@
       "noOutletFromRegion": "Ningún medio de {{region}} cubrió {{country}} en este periodo.",
       "intlOrganisations": "Organizaciones internacionales",
       "checkingPlan": "Comprobando tu plan…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "No se pudo abrir el Constructor de Widgets. Recarga la página e inténtalo de nuevo."
     }
   },
   "popups": {

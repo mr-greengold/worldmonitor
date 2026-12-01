@@ -27,7 +27,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...p) => readFileSync(resolve(__dirname, '..', ...p), 'utf-8');
 
-const css = read('src', 'styles', 'main.css');
+// panels.css holds the shared primitives (.panel-filter--live for the Live
+// News and Webcams active pills); main.css @imports it.
+const css = read('src', 'styles', 'main.css') + '\n' + read('src', 'styles', 'panels.css');
 const tabBar = read('src', 'components', 'PanelTabBar.ts');
 const pizzint = read('src', 'components', 'PizzIntIndicator.ts');
 const panelLayout = read('src', 'app', 'panel-layout.ts');
@@ -109,7 +111,7 @@ describe('select-name — #regionSelect is labelled', () => {
   it('cascade-select carries an aria-label', () => {
     const line = cascadePanel
       .split('\n')
-      .find((l) => l.includes('class="cascade-select"'));
+      .find((l) => /class="[^"]*\bcascade-select\b/.test(l));
     assert.ok(line, '.cascade-select must exist');
     assert.match(line, /aria-label=/, '.cascade-select must have an aria-label');
   });
@@ -207,11 +209,11 @@ describe('color-contrast — live/webcam active pills', () => {
 
   it('the known active/critical pills use --red-strong, not the failing --red', () => {
     for (const sel of [
-      '.live-channel-btn.active',
-      '.webcam-region-btn.active',
-      '.webcam-view-btn.active',
+      // Live News channel and Webcams region/view buttons share this modifier.
+      '.panel-filter--live.active',
       '.webcam-feed-btn.active',
-      '.focal-point-urgency.critical',
+      // .focal-point-urgency.critical left this list in design-language batch 6:
+      // it is a tinted badge now (tone text on a --tint fill), not white on red.
       // hover state: the base rule sets white text, this swaps to a red bg
       '.webcam-preview-play:hover',
     ]) {
@@ -221,6 +223,15 @@ describe('color-contrast — live/webcam active pills', () => {
       assert.ok(block, `${sel} rule must exist`);
       assert.match(block[1], /background:\s*var\(--red-strong\)/,
         `${sel} must use --red-strong`);
+    }
+  });
+
+  it('Live News and Webcams buttons carry the red-strong live modifier', () => {
+    const live = read('src', 'components', 'LiveNewsPanel.ts');
+    const cams = read('src', 'components', 'LiveWebcamsPanel.ts');
+    assert.match(live, /live-channel-btn panel-filter panel-filter--live/);
+    for (const cls of ['webcam-region-btn', 'webcam-view-btn']) {
+      assert.match(cams, new RegExp(`${cls} panel-filter panel-filter--live`));
     }
   });
 
@@ -290,5 +301,49 @@ describe('settings traffic-log headers are scoped (#7023)', () => {
       read('src', 'settings-main.ts'),
       /<table class="diag-table"><thead><tr>(?:<th scope="col">[^<]*<\/th>){5}<\/tr><\/thead>/,
     );
+  });
+});
+
+describe('focal-point critical badge contrast (design-language batch 6)', () => {
+  // The critical badge is tone text on a --tint fill, and in Focal Points it sits
+  // inside .focal-point.critical, whose own red fill darkens that background further.
+  // Composite both over --surface and check the dark-theme text the badge draws there.
+  const rgb = (hex) => hexToRgb(hex);
+  const over = (top, alpha, under) => top.map((c, i) => c * alpha + under[i] * (1 - alpha));
+  const lum = (c) => {
+    const [r, g, b] = c.map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const rule = (sel) => {
+    const all = [...css.matchAll(new RegExp(`(?:^|\\n|\\})\\s*${sel.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`, 'g'))];
+    return all.length ? all[all.length - 1][1] : null;
+  };
+  /** A badge colour as written, resolved for the dark theme (where --*-text is `initial`). */
+  const resolve = (value, critical) => {
+    const v = value.trim().replace(/^var\(--semantic-critical-text,\s*([\s\S]*)\)$/, '$1').trim();
+    if (v === 'var(--semantic-critical)') return critical;
+    const mix = /^color-mix\(in srgb, var\(--semantic-critical\) (\d+)%, white\)$/.exec(v);
+    if (mix) return over(critical, Number(mix[1]) / 100, [255, 255, 255]);
+    throw new Error(`unresolved badge colour: ${value}`);
+  };
+
+  it('clears 4.5:1 inside a critical focal point', () => {
+    const critical = rgb(cssToken('semantic-critical'));
+    const tint = Number(/--tint:\s*(\d+)%/.exec(css)[1]) / 100;
+    const card = /background:\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/.exec(rule('.focal-point.critical'));
+    assert.ok(card, '.focal-point.critical sets an rgba background');
+    const behind = over(card.slice(1, 4).map(Number), Number(card[4]), rgb(cssToken('surface')));
+    const bg = over(critical, tint, behind);
+    const own = rule('.focal-point.critical .focal-point-urgency.critical') ?? rule('.focal-point-urgency.critical');
+    const text = resolve(/(?:^|;)\s*color:\s*([^;]+);/.exec(own)[1], critical);
+    const r = ratio(text, bg);
+    assert.ok(r >= 4.5, `critical badge text is ${r.toFixed(2)}:1 on its focal-point background`);
   });
 });

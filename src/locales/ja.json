@@ -679,7 +679,10 @@
       "sentAlerts": "あなたに送信されたアラート",
       "sentAlertTime": "{{time}}に送信",
       "trySearching": "検索候補",
-      "searchAllIntel": "すべての情報を検索"
+      "searchAllIntel": "すべての情報を検索",
+      "countryBrief": "国の概要",
+      "oilEnergy": "石油・エネルギー",
+      "popularSearches": "人気の検索"
     },
     "signal": {
       "title": "インテリジェンス所見",
@@ -2080,7 +2083,8 @@
       "closePanel": "パネルを閉じる",
       "collapsePanel": "パネルを折りたたむ",
       "expandPanel": "パネルを展開する",
-      "addPanel": "パネルを追加"
+      "addPanel": "パネルを追加",
+      "addPanelsMore": "パネルを追加（他{{count}}件）"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "ベトナム語の地図ラベルは現在英語にフォールバックされます。"
@@ -3411,6 +3415,9 @@
       "noOutletFromRegion": "この期間に{{region}}のメディアで{{country}}を報じたものはありません。",
       "intlOrganisations": "国際機関",
       "checkingPlan": "プランを確認中…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "ウィジェットビルダーを開けませんでした。ページを再読み込みしてもう一度お試しください。"
     }
   },
   "popups": {

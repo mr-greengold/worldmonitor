@@ -757,7 +757,10 @@
       "sentAlerts": "Сповіщення, надіслані вам",
       "sentAlertTime": "Надіслано {{time}}",
       "trySearching": "Спробуйте пошукати",
-      "searchAllIntel": "Шукати в усіх даних"
+      "searchAllIntel": "Шукати в усіх даних",
+      "countryBrief": "Огляд країни",
+      "oilEnergy": "Нафта та енергетика",
+      "popularSearches": "Популярні запити"
     },
     "signal": {
       "title": "РОЗВІДУВАЛЬНА ЗНАХІДКА",
@@ -2439,7 +2442,8 @@
       "closePanel": "Закрити панель",
       "collapsePanel": "Згорнути панель",
       "expandPanel": "Розгорнути панель",
-      "addPanel": "Додати панель"
+      "addPanel": "Додати панель",
+      "addPanelsMore": "Додати панелі (ще {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Позначки на карті поки що відображаються англійською мовою для в'єтнамської."
@@ -3546,6 +3550,9 @@
       "noOutletFromRegion": "Жодне видання з регіону {{region}} не висвітлювало {{country}} за цей період.",
       "intlOrganisations": "Міжнародні організації",
       "checkingPlan": "Перевіряємо ваш тариф…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Не вдалося відкрити Конструктор віджетів. Перезавантажте сторінку та спробуйте ще раз."
     }
   },
   "popups": {

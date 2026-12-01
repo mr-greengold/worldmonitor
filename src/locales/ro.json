@@ -685,7 +685,10 @@
       "sentAlerts": "Alerte trimise către tine",
       "sentAlertTime": "Trimisă {{time}}",
       "trySearching": "Încearcă să cauți",
-      "searchAllIntel": "Caută în toate datele"
+      "searchAllIntel": "Caută în toate datele",
+      "countryBrief": "Profil de țară",
+      "oilEnergy": "Petrol și energie",
+      "popularSearches": "Căutări populare"
     },
     "signal": {
       "title": "DESCOPERIRE INFORMAȚII",
@@ -2092,7 +2095,8 @@
       "closePanel": "Închide panou",
       "collapsePanel": "Restrânge panou",
       "expandPanel": "Extinide panou",
-      "addPanel": "Adaugă panou"
+      "addPanel": "Adaugă panou",
+      "addPanelsMore": "Adaugă panouri (încă {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Etichetele hărții sunt afișate în engleză pentru limba vietnameză."
@@ -3455,6 +3459,9 @@
       "noOutletFromRegion": "Nicio publicație din {{region}} nu a relatat despre {{country}} în această perioadă.",
       "intlOrganisations": "Organizații internaționale",
       "checkingPlan": "Se verifică planul tău…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Constructorul de Widget nu a putut fi deschis. Reîncărcați pagina și încercați din nou."
     }
   },
   "popups": {

@@ -3433,6 +3433,9 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
+        {
           "path": "src/app/panel-layout.ts"
         },
         {
@@ -6122,6 +6125,9 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
+        {
           "path": "src/app/panel-layout.ts"
         },
         {
@@ -7052,6 +7058,9 @@
       "attribution": "Excluded from the external-provider count: not an ingested upstream dataset.",
       "status": "excluded",
       "references": [
+        {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
         {
           "path": "src/config/variant-meta.ts"
         }
@@ -13826,6 +13835,9 @@
       "attribution": "Excluded from the external-provider count: not an ingested upstream dataset.",
       "status": "excluded",
       "references": [
+        {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
         {
           "path": "src/app/panel-layout.ts"
         },
@@ -20606,6 +20618,20 @@
       ]
     },
     {
+      "host": "www.osinergmin.gob.pe",
+      "provider": "www.osinergmin.gob.pe",
+      "kind": "structured",
+      "observed": true,
+      "license": "Unconfirmed (no licence stated on the SCOP daily price register CSV; checked 2026-11-30)",
+      "attribution": "Credit Osinergmin SCOP daily retail-distributor price register (CL-Registro-precios-DMIN.csv); medians across distributors and USD/L conversions are derived values.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/shared/regional-energy-feeds.json"
+        }
+      ]
+    },
+    {
       "host": "www.oslobodjenje.ba",
       "provider": "www.oslobodjenje.ba",
       "kind": "feed",
@@ -21661,6 +21687,20 @@
         },
         {
           "path": "scripts/china-macro/source-contracts.mjs"
+        }
+      ]
+    },
+    {
+      "host": "www.stats.gov.sa",
+      "provider": "www.stats.gov.sa",
+      "kind": "structured",
+      "observed": true,
+      "license": "GASTAT Use Policy section 1.2.2: open data may be reused with attribution to GASTAT as the official source, and any modification marked (read 2026-11-30)",
+      "attribution": "Credit the General Authority for Statistics (GASTAT), Kingdom of Saudi Arabia, as the official source, link stats.gov.sa, and note that item labels and units were tidied.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/lib/food-prices-adapters/gastat.mjs"
         }
       ]
     },
@@ -22956,6 +22996,9 @@
           "path": "scripts/github-stars-snapshot.mjs"
         },
         {
+          "path": "scripts/lib/discovery-drops.mjs"
+        },
+        {
           "path": "scripts/lib/email-unsubscribe.cjs"
         },
         {
@@ -23011,6 +23054,9 @@
         },
         {
           "path": "server/_shared/entitlement-coverage.ts"
+        },
+        {
+          "path": "server/_shared/investigations-client.ts"
         },
         {
           "path": "server/worldmonitor/cyber/v1/get-network-info.ts"

@@ -754,7 +754,10 @@
       "sentAlerts": "Upozorenja poslana vama",
       "sentAlertTime": "Poslano {{time}}",
       "trySearching": "Pokušajte pretražiti",
-      "searchAllIntel": "Pretraži sve podatke"
+      "searchAllIntel": "Pretraži sve podatke",
+      "countryBrief": "Sažetak zemlje",
+      "oilEnergy": "Nafta i energija",
+      "popularSearches": "Popularne pretrage"
     },
     "signal": {
       "title": "OBAVJEŠTAJNI NALAZ",
@@ -2432,7 +2435,8 @@
       "closePanel": "Zatvori ploču",
       "collapsePanel": "Sažmi ploču",
       "expandPanel": "Proširi ploču",
-      "addPanel": "Dodaj ploču"
+      "addPanel": "Dodaj ploču",
+      "addPanelsMore": "Dodaj ploče (još {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Oznake na karti trenutno padaju na engleski za vijetnamski."
@@ -3530,6 +3534,9 @@
       "noOutletFromRegion": "Nijedan medij iz regije {{region}} nije izvijestio o zemlji {{country}} u ovom razdoblju.",
       "intlOrganisations": "Međunarodne organizacije",
       "checkingPlan": "Provjera vašeg paketa…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Graditelj Widgeta nije moguće otvoriti. Ponovno učitajte stranicu i pokušajte ponovno."
     }
   },
   "popups": {

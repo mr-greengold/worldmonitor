@@ -3,7 +3,7 @@
     "liveNews": "Notícias ao vivo",
     "markets": "Mercados",
     "heatmap": "Mapa de calor do setor",
-    "crypto": "Criptografia",
+    "crypto": "Cripto",
     "strategicPosture": "Strategic Posture",
     "cii": "Country Instability Index",
     "status": "Status do sistema",
@@ -263,7 +263,10 @@
       "sentAlerts": "Alertas enviados para você",
       "sentAlertTime": "Enviado {{time}}",
       "trySearching": "Tente pesquisar",
-      "searchAllIntel": "Pesquisar em toda a intel"
+      "searchAllIntel": "Pesquisar em toda a intel",
+      "countryBrief": "Resumo do país",
+      "oilEnergy": "Petróleo e energia",
+      "popularSearches": "Pesquisas populares"
     },
     "signal": {
       "source": "Source",
@@ -1520,7 +1523,8 @@
       "closePanel": "Fechar painel",
       "collapsePanel": "Recolher painel",
       "expandPanel": "Expandir painel",
-      "addPanel": "Adicionar Painel"
+      "addPanel": "Adicionar Painel",
+      "addPanelsMore": "Adicionar painéis (mais {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "As etiquetas do mapa recorrem atualmente ao inglês para o vietnamita."
@@ -3033,6 +3037,9 @@
       "noOutletFromRegion": "Nenhum veículo de {{region}} cobriu {{country}} neste período.",
       "intlOrganisations": "Organizações internacionais",
       "checkingPlan": "Verificando seu plano…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Não foi possível abrir o Construtor de Widget. Recarregue a página e tente novamente."
     }
   },
   "popups": {

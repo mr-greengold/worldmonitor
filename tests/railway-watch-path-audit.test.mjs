@@ -1046,6 +1046,9 @@ describe('planned Railway service lifecycle', () => {
       // it planned would exempt a live cron from the watch-path and
       // deploy-drift checks, and the fleet guard would refuse the whole fleet.
       'seed-crypto-sectors',
+      // seed-investigations is deliberately ABSENT now: service
+      // 7f20f833-57ca-4ffe-abfa-956f7bf788f9 runs `node seed-investigations.mjs`
+      // on cron */30 * * * * in shadow mode (`SHADOW_ENABLED=true`).
       'seed-market-quotes',
       // seed-media-framing (#11384) lands planned until its Railway service
       // exists with OPENROUTER_API_KEY.

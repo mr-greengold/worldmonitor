@@ -679,7 +679,10 @@
       "sentAlerts": "Cảnh báo được gửi cho bạn",
       "sentAlertTime": "Được gửi {{time}}",
       "trySearching": "Thử tìm kiếm",
-      "searchAllIntel": "Tìm trong tất cả dữ liệu"
+      "searchAllIntel": "Tìm trong tất cả dữ liệu",
+      "countryBrief": "Tổng quan quốc gia",
+      "oilEnergy": "Dầu mỏ và năng lượng",
+      "popularSearches": "Tìm kiếm phổ biến"
     },
     "signal": {
       "title": "PHÁT HIỆN TÌNH BÁO",
@@ -2080,7 +2083,8 @@
       "closePanel": "Đóng bảng điều khiển",
       "collapsePanel": "Thu gọn bảng điều khiển",
       "expandPanel": "Mở rộng bảng điều khiển",
-      "addPanel": "Thêm bảng điều khiển"
+      "addPanel": "Thêm bảng điều khiển",
+      "addPanelsMore": "Thêm bảng điều khiển (còn {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Nhãn bản đồ hiện sẽ dùng tiếng Anh khi chọn tiếng Việt."
@@ -3411,6 +3415,9 @@
       "noOutletFromRegion": "Không cơ quan báo chí nào từ {{region}} đưa tin về {{country}} trong khoảng thời gian này.",
       "intlOrganisations": "Tổ chức quốc tế",
       "checkingPlan": "Đang kiểm tra gói của bạn…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Không thể mở Trình tạo tiện ích. Tải lại trang và thử lại."
     }
   },
   "popups": {

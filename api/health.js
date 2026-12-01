@@ -673,6 +673,7 @@ const STANDALONE_KEYS = {
   foodPricesOdepa: 'economic:food-prices:odepa:v1',
   foodPricesStatcan: 'economic:food-prices:statcan:v1',
   foodPricesIbge: 'economic:food-prices:ibge:v1',
+  foodPricesGastat: 'economic:food-prices:gastat:v1',
 
   worldCpiImf:           'seed-meta:economic:world-cpi-imf',
   worldCpiEurostat:      'seed-meta:economic:world-cpi-eurostat',
@@ -797,6 +798,7 @@ const STANDALONE_KEYS = {
   regionalEnergyEms:     'energy:regional:ems:v1',
   regionalEnergyNosbih:  'energy:regional:nosbih:v1',
   regionalEnergyMepso:   'energy:regional:mepso:v1',
+  regionalEnergyOsinergmin: 'energy:regional:osinergmin:v1',
   resilienceIntervals:      'resilience:intervals:v12:US',
   sprPolicies:              'energy:spr-policies:v1',
   pipelinesGas:             'energy:pipelines:gas:v1',
@@ -900,6 +902,7 @@ const STANDALONE_KEYS = {
   // Official Toronto Fire Services live CAD (#6682). Own key; not folded into
   // canadaAlerts / canadaRoads / torontoRoads. No map panel yet.
   torontoTfs: 'safety:toronto-tfs:v1',
+  investigationsIndex: 'investigations:index:v1',
   // Official TPS public-safety calls for service (#6682). Own key; not folded
   // into canadaAlerts / canadaRoads / torontoRoads. No map panel yet.
   torontoTps: 'safety:toronto-tps:v1',
@@ -908,6 +911,17 @@ const STANDALONE_KEYS = {
 const FIVE_FACTOR_SCORECARD_READ_MODEL_KEY = 'scorecard:five-factor:v1:read-model';
 
 const SEED_META = {
+  investigationsIndex: {
+    key: 'seed-meta:investigations:index',
+    maxStaleMin: 90,
+    activationKey: 'seed-activated:investigations:index',
+    cutover: {
+      mode: 'activation-marker',
+      fromKey: null,
+      issue: 11556,
+      activationKey: 'seed-activated:investigations:index',
+    },
+  },
   gridDisruptionClock: {
     key: 'seed-meta:infra:grid-disruption-clock',
     maxStaleMin: 30,
@@ -2362,6 +2376,12 @@ const SEED_META = {
     activationKey: 'seed-activated:economic:food-prices-ibge',
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10837, activationKey: 'seed-activated:economic:food-prices-ibge' },
   },
+  foodPricesGastat: {
+    key: 'seed-meta:economic:food-prices-gastat',
+    maxStaleMin: 64800,
+    activationKey: 'seed-activated:economic:food-prices-gastat',
+    cutover: { mode: 'activation-marker', fromKey: null, issue: 11558, activationKey: 'seed-activated:economic:food-prices-gastat' },
+  },
   worldCpiImf: {
     key: 'seed-meta:economic:world-cpi-imf',
     maxStaleMin: 4320,
@@ -2830,6 +2850,8 @@ const SEED_META = {
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10051, activationKey: 'seed-activated:energy:regional-nosbih' } },
   regionalEnergyMepso: { key: 'seed-meta:energy:regional-mepso', maxStaleMin: 1080, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 10080, activationKey: 'seed-activated:energy:regional-mepso',
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10051, activationKey: 'seed-activated:energy:regional-mepso' } },
+  regionalEnergyOsinergmin: { key: 'seed-meta:energy:regional-osinergmin', maxStaleMin: 2160, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 20160, activationKey: 'seed-activated:energy:regional-osinergmin',
+    cutover: { mode: 'activation-marker', fromKey: null, issue: 11559, activationKey: 'seed-activated:energy:regional-osinergmin' } },
   cryptoSectors:        { key: 'seed-meta:market:crypto-sectors',             maxStaleMin: 120 }, // relay loop every ~30min; 120min = 2h = 4x interval
   ddosAttacks:          { key: 'seed-meta:cf:radar:ddos',                    maxStaleMin: 60 }, // seed-internet-outages publishes the payload before advancing this clock; outages cron ~15min; 60 = 4x interval
   economicStress:       { key: 'seed-meta:economic:stress-index',            maxStaleMin: 180 }, // computed in seed-economy afterPublish; cron ~1h; 180min = 3x interval
@@ -3048,7 +3070,7 @@ const ON_DEMAND_KEYS = new Set([
   'foodPricesFewssd', 'foodPricesFewsss', 'foodPricesFewsye', 'foodPricesFewsht',
   'foodPricesTwmoa', 'foodPricesGeostat', 'foodPricesPricecatcher', 'foodPricesMcba',
   'foodPricesCso', 'foodPricesStatec', 'foodPricesFoagfruit', 'foodPricesFoagegg', 'foodPricesFoagmilk',
-  'foodPricesCsblv', 'foodPricesMakstat', 'foodPricesOdepa', 'foodPricesStatcan', 'foodPricesIbge',
+  'foodPricesCsblv', 'foodPricesMakstat', 'foodPricesOdepa', 'foodPricesStatcan', 'foodPricesIbge', 'foodPricesGastat',
   'regionalEnergyPgcb',
   'regionalEnergyPetrobangla',
   'regionalEnergyNiso',
@@ -3077,6 +3099,7 @@ const ON_DEMAND_KEYS = new Set([
   'regionalEnergyEms',
   'regionalEnergyNosbih',
   'regionalEnergyMepso',
+  'regionalEnergyOsinergmin',
   // New ICESat-2 probe: absent before the first daily climate bundle run. firstPublicationMaxWaitMin
   // bounds the grace to one day; seed-activated:climate:reservoir-levels revokes it.
   'reservoirLevels',
@@ -3263,6 +3286,7 @@ const ON_DEMAND_KEYS = new Set([
   'airTrafficHistoryWingbits', // empty until the relay's first ok Wingbits point after deploy
   'airTrafficDetector', // empty until the relay's first detector run after deploy
   'riskScoresHistory', // first fresh leader build atomically activates daily history
+  'investigationsIndex', // activation-gated standalone investigations snapshot
   'ciiEconomicStress', // pending until the first economic publication
   'ciiStructuralPrior', // pending until the first complete prior publication
   'countryHistory',
@@ -3335,6 +3359,7 @@ const ACTIVATION_MARKERS = {
   regionalEnergyEms: SEED_META.regionalEnergyEms.activationKey,
   regionalEnergyNosbih: SEED_META.regionalEnergyNosbih.activationKey,
   regionalEnergyMepso: SEED_META.regionalEnergyMepso.activationKey,
+  regionalEnergyOsinergmin: SEED_META.regionalEnergyOsinergmin.activationKey,
   reservoirLevels: SEED_META.reservoirLevels.activationKey,
   orbitalCatalog: SEED_META.orbitalCatalog.activationKey,
   orbitalSites: SEED_META.orbitalSites.activationKey,
@@ -3445,6 +3470,7 @@ const ACTIVATION_MARKERS = {
   foodPricesOdepa: SEED_META.foodPricesOdepa.activationKey,
   foodPricesStatcan: SEED_META.foodPricesStatcan.activationKey,
   foodPricesIbge: SEED_META.foodPricesIbge.activationKey,
+  foodPricesGastat: SEED_META.foodPricesGastat.activationKey,
 
   torontoTfs: SEED_META.torontoTfs.activationKey,
   torontoTps: SEED_META.torontoTps.activationKey,
@@ -3502,6 +3528,7 @@ const ACTIVATION_MARKERS = {
   // successfully publishes the version-1 canonical batch. The marker makes
   // first publication one-way: a later disappearance is strict forever.
   fredRatesSeeder: 'seed-activated:economic:fred-rates:v1',
+  investigationsIndex: SEED_META.investigationsIndex.activationKey,
 };
 
 // #6182 — the terminal failure class behind a partial market's counts.
@@ -3888,6 +3915,11 @@ const ZERO_RECORD_DATA_OK_KEYS = new Set([
   // activation marker exists.
   'torontoTfs',
   'torontoTps',
+  // seed-investigations runs with zeroIsValid and writes the index every tick.
+  // Shadow-only investigations are filtered out of the public index, so it is
+  // legitimately empty until one is promoted. A missing key still reads EMPTY,
+  // and a run with nothing scored inside the SLA still reads COVERAGE_DEGRADED.
+  'investigationsIndex',
   // The relay publishes the dark-ship envelope with zeroOk — zero dark ships
   // is a legitimate peaceful state, not a failed publish. A MISSING key still
   // reads EMPTY (absence is not peaceful).
@@ -5579,6 +5611,18 @@ function composeScorecardReadModelStatus(entry, raw, readError = false) {
   };
 }
 
+function composeInvestigationsIndexHealth(entry, rawMeta) {
+  if (!entry) return entry;
+  const meta = unwrapEnvelope(parseRedisValue(rawMeta)).data;
+  if (!meta || meta.noScoredWithinSla !== true) return entry;
+  if (entry.status !== 'OK' && entry.status !== 'COVERAGE_PARTIAL') return entry;
+  return {
+    ...entry,
+    status: 'COVERAGE_DEGRADED',
+    errorCode: 'no_scored_within_sla',
+  };
+}
+
 function parseHealthVerdictSnapshot(raw, now, { requireChecks = true, maxAgeMs = HEALTH_VERDICT_SNAPSHOT_TTL_MS } = {}) {
   if (typeof raw !== 'string') return null;
   const snapshot = parseRedisValue(raw);
@@ -7074,6 +7118,10 @@ export async function handleHealth(req, ctx, options = {}) {
   checks.ciiEconomicStress = composeCiiEconomicStressHealth(
     checks.ciiEconomicStress, economicResult?.result, Boolean(economicResult?.error), evaluationNow, containmentEvidenceByName,
   );
+  checks.investigationsIndex = composeInvestigationsIndexHealth(
+    checks.investigationsIndex,
+    keyMetaValues.get(SEED_META.investigationsIndex.key),
+  );
 
   // Now that every key has a status, claim (or read back) the one durable
   // deadline per STALE_CONTENT source and publish it. Only the claim half is
@@ -7413,6 +7461,7 @@ export const __testing__ = {
   composeChinaCoverageStatus,
   composeChinaDecisionSignalsStatus,
   composeScorecardReadModelStatus,
+  composeInvestigationsIndexHealth,
   healthVerdictRedisKey,
   parseHealthVerdictSnapshot,
   // U7 (Tier 3 parity test): exposed for tests/mcp-bootstrap-parity.test.mjs

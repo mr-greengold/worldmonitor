@@ -246,7 +246,7 @@ export class CorrelationPanel extends Panel {
       style: 'display:flex;align-items:center;gap:6px;cursor:pointer;padding:8px;',
     },
       h('span', {
-        style: `display:inline-block;min-width:28px;text-align:center;padding:2px 6px;border-radius:10px;font-size:calc(10px * var(--wm-panel-effective-scale, 1));font-weight:700;color:${readableTextColor(scoreColor)};background:${scoreColor};`,
+        style: `display:inline-block;min-width:28px;text-align:center;padding:2px 6px;border-radius:10px;font-size:calc(10px * var(--wm-panel-effective-scale, 1));font-weight:var(--fw-numeral);color:${readableTextColor(scoreColor)};background:${scoreColor};`,
       }, String(card.score)),
       h('span', {
         style: 'flex:1;font-size:calc(11px * var(--wm-panel-effective-scale, 1));line-height:1.3;',
@@ -284,7 +284,7 @@ export class CorrelationPanel extends Panel {
     const signalList = card.signals.slice(0, 10).map(s =>
       h('div', { style: 'padding:2px 0;display:flex;gap:6px;align-items:baseline;' },
         h('span', {
-          style: 'font-size:calc(8px * var(--wm-panel-effective-scale, 1));padding:1px 4px;border-radius:3px;background:rgba(255,255,255,0.1);white-space:nowrap;',
+          style: 'font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));padding:1px 4px;border-radius:3px;background:rgba(255,255,255,0.1);white-space:nowrap;',
         }, signalTypeLabel(s.type)),
         h('span', { style: 'opacity:0.8;' }, s.label),
       ),

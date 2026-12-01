@@ -679,7 +679,10 @@
       "sentAlerts": "나에게 전송된 알림",
       "sentAlertTime": "{{time}}에 전송됨",
       "trySearching": "추천 검색어",
-      "searchAllIntel": "전체 정보 검색"
+      "searchAllIntel": "전체 정보 검색",
+      "countryBrief": "국가 개요",
+      "oilEnergy": "석유·에너지",
+      "popularSearches": "인기 검색어"
     },
     "signal": {
       "title": "정보 발견",
@@ -2080,7 +2083,8 @@
       "closePanel": "패널 닫기",
       "collapsePanel": "패널 축소",
       "expandPanel": "패널 확장",
-      "addPanel": "패널 추가"
+      "addPanel": "패널 추가",
+      "addPanelsMore": "패널 추가 ({{count}}개 더 보기)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "베트남어 지도 라벨은 현재 영어로 대체됩니다."
@@ -3411,6 +3415,9 @@
       "noOutletFromRegion": "이 기간에 {{region}} 매체 중 {{country}}을(를) 보도한 곳이 없습니다.",
       "intlOrganisations": "국제기구",
       "checkingPlan": "요금제를 확인하는 중…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "위젯 빌더를 열지 못했습니다. 페이지를 새로고침한 후 다시 시도해 주세요."
     }
   },
   "popups": {

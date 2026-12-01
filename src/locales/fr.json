@@ -685,7 +685,10 @@
       "sentAlerts": "Alertes qui vous ont été envoyées",
       "sentAlertTime": "Envoyée {{time}}",
       "trySearching": "Essayez de rechercher",
-      "searchAllIntel": "Rechercher dans tout"
+      "searchAllIntel": "Rechercher dans tout",
+      "countryBrief": "Fiche pays",
+      "oilEnergy": "Pétrole et énergie",
+      "popularSearches": "Recherches populaires"
     },
     "signal": {
       "title": "DÉCOUVERTE RENSEIGNEMENT",
@@ -1951,7 +1954,8 @@
       "closePanel": "Fermer le panneau",
       "collapsePanel": "Réduire le panneau",
       "expandPanel": "Développer le panneau",
-      "addPanel": "Ajouter un panneau"
+      "addPanel": "Ajouter un panneau",
+      "addPanelsMore": "Ajouter des panneaux ({{count}} de plus)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Les libellés de la carte sont actuellement en anglais pour le vietnamien."
@@ -3455,6 +3459,9 @@
       "noOutletFromRegion": "Aucun média de {{region}} n'a couvert {{country}} sur cette période.",
       "intlOrganisations": "Organisations internationales",
       "checkingPlan": "Vérification de votre offre…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Impossible d’ouvrir le Générateur de Widget. Rechargez la page et réessayez."
     }
   },
   "popups": {

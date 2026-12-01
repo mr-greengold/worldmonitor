@@ -414,7 +414,7 @@
     "panelCatHappyNews": "好消息",
     "panelCatHappyPlanet": "地球与慈善",
     "embed": "嵌入",
-    "searchPlaceholder": "搜索国家、主题、代码、面板…",
+    "searchPlaceholder": "搜索国家、主题、股票、面板…",
     "searchMobilePlaceholder": "搜索国家、主题…"
   },
   "panels": {
@@ -679,7 +679,10 @@
       "sentAlerts": "发送给您的警报",
       "sentAlertTime": "发送于 {{time}}",
       "trySearching": "尝试搜索",
-      "searchAllIntel": "搜索全部情报"
+      "searchAllIntel": "搜索全部情报",
+      "countryBrief": "国家简报",
+      "oilEnergy": "石油与能源",
+      "popularSearches": "热门搜索"
     },
     "signal": {
       "title": "情报发现",
@@ -2080,7 +2083,8 @@
       "closePanel": "关闭面板",
       "collapsePanel": "折叠面板",
       "expandPanel": "展开面板",
-      "addPanel": "添加面板"
+      "addPanel": "添加面板",
+      "addPanelsMore": "添加面板（还有 {{count}} 个）"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "越南语地图标签目前回退为英语显示。"
@@ -3411,6 +3415,9 @@
       "noOutletFromRegion": "此期间没有来自{{region}}的媒体报道{{country}}。",
       "intlOrganisations": "国际组织",
       "checkingPlan": "正在检查你的套餐…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "无法打开小组件生成器。请刷新页面后重试。"
     }
   },
   "popups": {

@@ -685,7 +685,10 @@
       "sentAlerts": "Avvisi inviati a te",
       "sentAlertTime": "Inviato {{time}}",
       "trySearching": "Prova a cercare",
-      "searchAllIntel": "Cerca in tutta l’intel"
+      "searchAllIntel": "Cerca in tutta l’intel",
+      "countryBrief": "Scheda paese",
+      "oilEnergy": "Petrolio ed energia",
+      "popularSearches": "Ricerche popolari"
     },
     "signal": {
       "title": "RICERCA DI INTELLIGENZA",
@@ -2039,7 +2042,8 @@
       "closePanel": "Chiudi pannello",
       "collapsePanel": "Riduci pannello",
       "expandPanel": "Espandi pannello",
-      "addPanel": "Aggiungi pannello"
+      "addPanel": "Aggiungi pannello",
+      "addPanelsMore": "Aggiungi pannelli (altri {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Le etichette della mappa sono attualmente in inglese per il vietnamita."
@@ -3455,6 +3459,9 @@
       "noOutletFromRegion": "Nessuna testata di {{region}} ha coperto {{country}} in questo periodo.",
       "intlOrganisations": "Organizzazioni internazionali",
       "checkingPlan": "Verifica del tuo piano…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Impossibile aprire il Generatore di widget. Ricarica la pagina e riprova."
     }
   },
   "popups": {

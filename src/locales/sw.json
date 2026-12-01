@@ -751,7 +751,10 @@
       "sentAlerts": "Arifa zilizokupelekwa",
       "sentAlertTime": "Zilipelekwa {{time}}",
       "trySearching": "Jaribu kutafuta",
-      "searchAllIntel": "Tafuta taarifa zote"
+      "searchAllIntel": "Tafuta taarifa zote",
+      "countryBrief": "Muhtasari wa nchi",
+      "oilEnergy": "Mafuta na nishati",
+      "popularSearches": "Utafutaji maarufu"
     },
     "signal": {
       "title": "KUTAFUTA AKILI",
@@ -2425,7 +2428,8 @@
       "closePanel": "Funga paneli",
       "collapsePanel": "Kunja paneli",
       "expandPanel": "Panua paneli",
-      "addPanel": "Ongeza Paneli"
+      "addPanel": "Ongeza Paneli",
+      "addPanelsMore": "Ongeza paneli (nyingine {{count}})"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Lebo za ramani kwa sasa zinarudi kwa Kiingereza kwa Kivietinamu."
@@ -3502,6 +3506,9 @@
       "noOutletFromRegion": "Hakuna chombo kutoka {{region}} kilichoripoti {{country}} katika kipindi hiki.",
       "intlOrganisations": "Mashirika ya kimataifa",
       "checkingPlan": "Inakagua mpango wako…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Haikuweza kufungua Mjenzi wa Wijeti. Pakia upya ukurasa na jaribu tena."
     }
   },
   "popups": {

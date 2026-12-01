@@ -682,7 +682,10 @@
       "sentAlerts": "Ειδοποιήσεις που σας στάλθησαν",
       "sentAlertTime": "Στάλθη {{time}}",
       "trySearching": "Δοκιμάστε αναζήτηση",
-      "searchAllIntel": "Αναζήτηση σε όλα τα δεδομένα"
+      "searchAllIntel": "Αναζήτηση σε όλα τα δεδομένα",
+      "countryBrief": "Επισκόπηση χώρας",
+      "oilEnergy": "Πετρέλαιο και ενέργεια",
+      "popularSearches": "Δημοφιλείς αναζητήσεις"
     },
     "signal": {
       "title": "ΕΥΡΗΜΑ ΠΛΗΡΟΦΟΡΙΩΝ",
@@ -2086,7 +2089,8 @@
       "closePanel": "Κλείσιμο πίνακα",
       "collapsePanel": "Σύμπτυξη πίνακα",
       "expandPanel": "Ανάπτυξη πίνακα",
-      "addPanel": "Προσθήκη πίνακα"
+      "addPanel": "Προσθήκη πίνακα",
+      "addPanelsMore": "Προσθήκη πινάκων ({{count}} ακόμα)"
     },
     "languageSelector": {
       "mapLabelsFallbackVi": "Οι ετικέτες χάρτη εμφανίζονται στα αγγλικά για τα βιετναμέζικα."
@@ -3433,6 +3437,9 @@
       "noOutletFromRegion": "Κανένα μέσο από {{region}} δεν κάλυψε {{country}} σε αυτό το διάστημα.",
       "intlOrganisations": "Διεθνείς οργανισμοί",
       "checkingPlan": "Έλεγχος του προγράμματός σας…"
+    },
+    "widgetBuilder": {
+      "loadFailed": "Δεν ήταν δυνατή η εκκίνηση του Δημιουργού Widget. Φορτώστε ξανά τη σελίδα και δοκιμάστε ξανά."
     }
   },
   "popups": {

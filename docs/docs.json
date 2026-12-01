@@ -425,6 +425,8 @@
                 "icon": "book-open",
                 "pages": [
                   "api-reference",
+                  "armed-conflicts-python",
+                  "chokepoint-status-api",
                   "api-versioning"
                 ]
               },
@@ -631,6 +633,10 @@
                   {
                     "group": "Leads",
                     "openapi": "api/LeadsService.openapi.yaml"
+                  },
+                  {
+                    "group": "Investigations",
+                    "openapi": "api/InvestigationsService.openapi.yaml"
                   }
                 ]
               }
@@ -1072,6 +1078,8 @@
                 "icon": "book-open",
                 "pages": [
                   "zh/api-reference",
+                  "zh/armed-conflicts-python",
+                  "zh/chokepoint-status-api",
                   "zh/api-versioning"
                 ]
               },
@@ -1278,6 +1286,10 @@
                   {
                     "group": "线索",
                     "openapi": "api/LeadsService.openapi.yaml"
+                  },
+                  {
+                    "group": "调查",
+                    "openapi": "api/InvestigationsService.openapi.yaml"
                   }
                 ]
               }

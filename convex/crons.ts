@@ -270,6 +270,28 @@ crons.interval(
   {},
 );
 
+// Signup lifecycle emails (#11549): scans due S0 fallback, S1 (+24h setup
+// nudge), S2 (trial day 6), S3 (on/after trial expiry), and S4 (day 14
+// followed-country update) for post-launch treatment accounts. Ships gated
+// OFF by default unless LIFECYCLE_EMAILS_ENABLED === "true" and past the
+// 2026-12-04T21:45:00Z floor.
+crons.interval(
+  "lifecycle-email-scan",
+  { minutes: 15 },
+  internal.lifecycle.scan.scanLifecycleEmails,
+  {},
+);
+
+// Weekly signup lifecycle experiment readout (#11549): emails the owner a
+// treatment-vs-holdout scorecard (D0 funnel, S0-S4 ledger/clicks, Day 2+ and
+// Day 8+ return lift) every Monday at 14:00 UTC once live enrollments exist.
+crons.weekly(
+  "lifecycle-experiment-readout",
+  { dayOfWeek: "monday", hourUTC: 14, minuteUTC: 0 },
+  internal.lifecycle.readout.sendWeeklyLifecycleReadout,
+  {},
+);
+
 // Missed-renewal reconciliation (#4765): a renewal that succeeded at Dodo
 // but whose webhook was lost leaves the local sub with a lapsed period —
 // wrongly cutting off a paying customer. Daily sweep refreshes those from
