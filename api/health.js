@@ -859,6 +859,7 @@ const STANDALONE_KEYS = {
   telegramFeed:                  'intelligence:telegram-feed:v1',
   xFeed:                         'intelligence:x-feed:v1',
   digestNotifications:           'digest:last-run',
+  readoutDigest:                 'readout:digest:last-run',
   webcams:                       'webcam:cameras:active',
   forecastResolutions:           'forecast:resolutions:v1',
   forecastProbabilityTrail:      'forecast:probability-trail:v1',
@@ -867,6 +868,7 @@ const STANDALONE_KEYS = {
   forecastCalibrationMap:        'forecast:calibration-map:v1',
   marketAlertLedger:             'correlation:market-alerts:ledger:v1',
   marketAlertScorecard:          'correlation:market-alerts:scorecard:v1',
+  intelligenceFindings:          'correlation:findings:v1',
   forecastBets:                  'forecast:bets:history:v1',
   forecastFunnel:                'forecast:funnel:health:v1',
   researchArxivHnTrending:       'research:arxiv:v1:cs.AI::50',
@@ -1736,6 +1738,17 @@ const SEED_META = {
   telegramFeed:     { key: 'seed-meta:intelligence:telegram-feed:v1', maxStaleMin: 10 }, // 60s poll interval; 10min grace catches poll failures before they go stale in the panel
   xFeed:            { key: 'seed-meta:intelligence:x-feed:v1', maxStaleMin: 45 }, // Fixed 15min List slots; 45min = 3 missed slots. Freshness advances only after an accepted page is published.
   digestNotifications: { key: 'seed-meta:digest:last-run',          maxStaleMin: 90 }, // Railway digest-notifications cron runs every 30min; 90 = 3x cadence and detects a dead cron before daily digests are missed.
+  readoutDigest: {
+    key: 'seed-meta:readout:digest',
+    maxStaleMin: 26 * 60, // Daily 02:00 UTC (06:00 GST) digest + 03:30 UTC watchdog; 26h catches a missed UTC day.
+    activationKey: 'seed-activated:readout:digest',
+    cutover: {
+      mode: 'activation-marker',
+      fromKey: null,
+      issue: 11625,
+      activationKey: 'seed-activated:readout:digest',
+    },
+  },
   forecasts:        { key: 'seed-meta:forecast:predictions',       maxStaleMin: 90 },
   forecastProbabilityTrail: {
     key: 'seed-meta:forecast:probability-trail', maxStaleMin: 90,
@@ -1774,6 +1787,20 @@ const SEED_META = {
       fromKey: null,
       issue: 8867,
       activationKey: 'seed-activated:correlation:market-alerts',
+    },
+  },
+  // #11687 intelligence findings, written every 5-minute tick by
+  // seed-intelligence-findings (seed-bundle-derived-signals); it sets the
+  // activation marker after its first publish.
+  intelligenceFindings: {
+    key: 'seed-meta:correlation:findings',
+    maxStaleMin: 30,
+    activationKey: 'seed-activated:correlation:findings',
+    cutover: {
+      mode: 'activation-marker',
+      fromKey: null,
+      issue: 11687,
+      activationKey: 'seed-activated:correlation:findings',
     },
   },
   marketAlertScorecard: {
@@ -3263,6 +3290,7 @@ const ON_DEMAND_KEYS = new Set([
   'forecastCalibrationMap',
   'marketAlertLedger',
   'marketAlertScorecard',
+  'intelligenceFindings',
   'newsRecallBenchmark',
   'resilienceRanking', // on-demand RPC cache populated after ranking requests; missing before first Pro use is expected
   'recoveryFiscalSpace', 'recoveryReserveAdequacy', 'recoveryExternalDebt',
@@ -3314,6 +3342,7 @@ const ON_DEMAND_KEYS = new Set([
   'tpsCallsAttended',
   'forecastProbabilityTrail',
   'forecastArchive',
+  'readoutDigest',
 ]);
 
 // Legacy broad empty-data exemptions. classifyKey uses this set in both the
@@ -3497,8 +3526,10 @@ const ACTIVATION_MARKERS = {
   notamAirspace: SEED_META.notamAirspace.activationKey,
   notamNmsClosures: SEED_META.notamNmsClosures.activationKey,
   forecastCalibrationMap: SEED_META.forecastCalibrationMap.activationKey,
+  intelligenceFindings: SEED_META.intelligenceFindings.activationKey,
   forecastProbabilityTrail: SEED_META.forecastProbabilityTrail.activationKey,
   forecastArchive: SEED_META.forecastArchive.activationKey,
+  readoutDigest: SEED_META.readoutDigest.activationKey,
   marketAlertLedger: SEED_META.marketAlertLedger.activationKey,
   marketAlertScorecard: SEED_META.marketAlertScorecard.activationKey,
   supplyVulnerability: SEED_META.supplyVulnerability.activationKey,
@@ -3824,6 +3855,7 @@ const EMPTY_DATA_OK_KEYS = new Set([
   'forecastBets', // #5233 shadow bet-engine stream; absent before the cron ships it and empty on weeks the energy feed yields no bet — tolerate as STALE_SEED (warn), not EMPTY (crit).
   'forecastFunnel', // #5233 funnel guardrail is a new afterPublish side-write; before the first seed-forecasts run ships it the key is absent — tolerate as STALE_SEED (warn), not EMPTY (crit). Its producer never writes status:'error': a collapsed funnel is informational (#8990), so only freshness can degrade this check.
   'forecastCalibrationMap', // #7070 map; absent until the daily resolver first writes it, and seed-forecasts publishes raw while it is absent. A dead resolver still alarms through forecastResolutions/forecastScorecard.
+  'intelligenceFindings', // #11687: a tick with no finding publishes an empty list.
   'marketAlertLedger', 'marketAlertScorecard', // #8867: an empty ledger means no market alert has fired yet, and the scorecard then carries four zero rows; a dead seeder still alarms through the 30-minute seed-meta gate.
   'viarailLive', // unofficial optional VIA Rail live JSON (#6615); unconfigured / 404 is STALE_SEED then NOT_CONFIGURED, never EMPTY/crit
   // Venues closed or not yet reporting: the relay advances seed-meta only when

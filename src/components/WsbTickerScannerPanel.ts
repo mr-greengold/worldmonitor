@@ -109,7 +109,7 @@ export class WsbTickerScannerPanel extends Panel {
       const vColor = velocityColor(tk.velocityScore);
       const barPct = Math.max(4, Math.round((tk.velocityScore / maxVelocity) * 100));
       const subs = tk.subreddits.map(s =>
-        `<span style="font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));padding:1px 4px;border-radius:2px;background:var(--overlay-light);color:var(--text-secondary);margin-right:2px">r/${escapeHtml(s)}</span>`
+        `<span style="font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));padding:1px 4px;border-radius:var(--radius-sm);background:var(--overlay-light);color:var(--text-secondary);margin-right:2px">r/${escapeHtml(s)}</span>`
       ).join('');
 
       return `<tr>
@@ -119,9 +119,9 @@ export class WsbTickerScannerPanel extends Panel {
         <td class="wsb-num">${formatCompact(tk.totalScore)}</td>
         <td class="wsb-velocity">
           <div style="display:flex;align-items:center;gap:4px">
-            <span style="font-size:calc(10px * var(--wm-panel-effective-scale, 1));font-weight:var(--fw-strong);color:${semanticText(velocityTextColor(tk.velocityScore))};min-width:24px;text-align:right">${Math.round(tk.velocityScore)}</span>
-            <div style="flex:1;height:4px;border-radius:2px;background:var(--overlay-medium)">
-              <div style="height:100%;width:${barPct}%;border-radius:2px;background:${vColor}"></div>
+            <span style="font-size:calc(var(--fs-xs) * var(--wm-panel-effective-scale, 1));font-weight:var(--fw-strong);color:${semanticText(velocityTextColor(tk.velocityScore))};min-width:24px;text-align:right">${Math.round(tk.velocityScore)}</span>
+            <div style="flex:1;height:4px;border-radius:0;background:var(--overlay-medium)">
+              <div style="height:100%;width:${barPct}%;border-radius:0;background:${vColor}"></div>
             </div>
           </div>
         </td>
@@ -151,7 +151,7 @@ export class WsbTickerScannerPanel extends Panel {
           <tbody>${rows || '<tr><td colspan="6" class="wsb-empty">No ticker data</td></tr>'}</tbody>
         </table>
       </div>
-      <div style="margin-top:6px;font-size:calc(9px * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">Reddit \u00B7 r/wallstreetbets, r/stocks, r/investing \u00B7 sorted by ${this._sortField.replace(/([A-Z])/g, ' $1').toLowerCase()}</div>
+      <div style="margin-top:6px;font-size:calc(var(--fs-2xs) * var(--wm-panel-effective-scale, 1));color:var(--text-dim)">Reddit \u00B7 r/wallstreetbets, r/stocks, r/investing \u00B7 sorted by ${this._sortField.replace(/([A-Z])/g, ' $1').toLowerCase()}</div>
     `, 'legacy Panel.setContent() migration'), focusField ? () => {
       this.content.querySelector<HTMLButtonElement>(`button[data-sort="${focusField}"]`)
         ?.focus({ preventScroll: true });

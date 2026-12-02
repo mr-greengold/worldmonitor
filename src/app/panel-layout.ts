@@ -1,5 +1,5 @@
 import { readChunkModule } from '@/bootstrap/chunk-reload';
-import { launchWidgetBuilder } from '@/app/widget-builder-launch';
+import { launchWidgetBuilder, type WidgetBuilderLaunchOutcome } from '@/app/widget-builder-launch';
 import { clearTelegramIntelCache } from '@/services/telegram-intel';
 import { subscribeRuntimeConfig } from '@/services/runtime-config';
 import type { AppContext, AppModule } from '@/app/app-context';
@@ -296,7 +296,7 @@ const WEB_CLERK_PRO_ONLY_PANELS = new Set([
 const LATE_REGISTERED_PANEL_KEYS = new Set(['live-news']);
 const CW_PRO_GATE_TAB_RECOVERY_KEY = 'worldmonitor-cw-pro-gate-tab-recovery-v1';
 const STORAGE_ATLAS_PANEL_KEY = 'storage-facility-map';
-import { setActiveInvestigationSnapshot } from '@/services/investigation-state';
+import { noteInvestigationOpenRequested, setActiveInvestigationSnapshot } from '@/services/investigation-state';
 const INVESTIGATION_WAR_ROOM_PANEL_KEY = 'investigation-war-room';
 
 
@@ -319,6 +319,14 @@ export function variantSwitcherHref(
 
 const DEFERRED_PANEL_RETRY_DELAY_MS = 1_000;
 const DEFERRED_PANEL_MAX_RETRY_ATTEMPTS = 3;
+
+function scrollElementTo(element: HTMLElement, top: number): void {
+  if (typeof element.scrollTo === 'function') {
+    element.scrollTo({ top, behavior: 'smooth' });
+  } else {
+    element.scrollTop = top;
+  }
+}
 
 function readRowSpanClass(element: HTMLElement): number {
   if (element.classList.contains('span-4')) return 4;
@@ -529,6 +537,7 @@ export class PanelLayoutManager implements AppModule {
   private addPanelLabelEl: HTMLSpanElement | null = null;
   private mobilePanelNav: MobilePanelNav | null = null;
   private analystFloatingHud: AnalystFloatingHud | null = null;
+  private restoreInvestigationReveal: { sessionToken: number; restore: () => void } | null = null;
   private boundOpenAnalystHandler: ((e: Event) => void) | null = null;
   private boundRevealPanelHandler: ((e: Event) => void) | null = null;
   private mobileMapCollapseBtn: HTMLButtonElement | null = null;
@@ -834,8 +843,12 @@ export class PanelLayoutManager implements AppModule {
     });
 
     // Handle analyst action chip "Create chart widget →" click
-    this.boundWidgetCreatorHandler = ((e: CustomEvent<{ initialMessage?: string }>) => {
-      this.openProWidgetCreator(e.detail.initialMessage);
+    this.boundWidgetCreatorHandler = ((e: CustomEvent<{
+      initialMessage?: string;
+      launch?: Promise<WidgetBuilderLaunchOutcome>;
+    } | null>) => {
+      const launch = this.openProWidgetCreator(e.detail?.initialMessage);
+      if (e.detail) e.detail.launch = launch;
     }) as EventListener;
     this.ctx.container.addEventListener('wm:open-widget-creator', this.boundWidgetCreatorHandler);
 
@@ -1098,6 +1111,7 @@ export class PanelLayoutManager implements AppModule {
     options: { transient?: boolean } = {},
   ): void {
     if (this.ctx.isDestroyed) return;
+    noteInvestigationOpenRequested();
     const key = INVESTIGATION_WAR_ROOM_PANEL_KEY;
     const transient = options.transient === true;
 
@@ -1207,6 +1221,8 @@ export class PanelLayoutManager implements AppModule {
     this.investigationOverlaySnapshot = null;
     this.pendingInvestigationDelivery = null;
     this.ctx.activeInvestigationOverlayId = null;
+    const restoreReveal = this.restoreInvestigationReveal;
+    this.restoreInvestigationReveal = null;
 
     if (snap) {
       this.ctx.mapLayers = { ...snap.layers };
@@ -1232,6 +1248,7 @@ export class PanelLayoutManager implements AppModule {
       panel?.setCollapsed(Boolean(loadPanelCollapsed()[key]), { persist: false });
     }
     this.applyPanelSettings();
+    restoreReveal?.restore();
     if (this.callbacks.syncUrlStateNow) {
       this.callbacks.syncUrlStateNow();
     } else {
@@ -1254,6 +1271,7 @@ export class PanelLayoutManager implements AppModule {
     if (shouldPromoteOverlay) {
       const snap = this.investigationOverlaySnapshot;
       this.investigationOverlaySnapshot = null;
+      this.restoreInvestigationReveal = null;
       this.pendingInvestigationDelivery = null;
       this.ctx.activeInvestigationOverlayId = null;
       if (snap) {
@@ -1291,7 +1309,15 @@ export class PanelLayoutManager implements AppModule {
       }));
     }
     if (panel.isVisibleToUser()) {
-      panel.getElement().scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reveal = this.analystFloatingHud?.revealActionTarget(panel.getElement(), 'panel');
+      if (
+        pending.transient
+        && reveal?.restore
+        && (!this.restoreInvestigationReveal || this.restoreInvestigationReveal.sessionToken !== reveal.sessionToken)
+      ) {
+        this.restoreInvestigationReveal = { sessionToken: reveal.sessionToken, restore: reveal.restore };
+      }
+      panel.getElement().scrollIntoView({ behavior: 'smooth', block: reveal?.peeked ? 'start' : 'center' });
     }
   }
 
@@ -1302,6 +1328,7 @@ export class PanelLayoutManager implements AppModule {
     this.pendingStorageFacilityId = null;
     this.pendingInvestigationDelivery = null;
     this.investigationOverlaySnapshot = null;
+    this.restoreInvestigationReveal = null;
     this.checkoutReturnFocusController.abort();
     clearAllPendingCalls();
     this.applyTimeRangeFilterDebounced.cancel();
@@ -3384,6 +3411,75 @@ export class PanelLayoutManager implements AppModule {
     });
   }
 
+  private setMobileMapCollapsed(mapSection: HTMLElement, collapsed: boolean): void {
+    mapSection.classList.toggle('collapsed', collapsed);
+    saveToStorage('mobile-map-collapsed', collapsed);
+    this.updateMobileMapCollapseBtn(collapsed);
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  private isAnalystMobileViewport(): boolean {
+    return Boolean(this.ctx.isMobile) || (typeof window !== 'undefined' && window.innerWidth <= 768);
+  }
+
+  /**
+   * Settings handoff from WM Analyst. On phones the Analyst sheet stays open
+   * underneath Settings (focus trap suspended) so closing Settings returns to
+   * the conversation instead of discarding it (#11637).
+   */
+  private openSettingsFromAnalyst(section?: Parameters<NonNullable<AppContext['unifiedSettings']>['open']>[0]) {
+    if (this.isAnalystMobileViewport()) this.analystFloatingHud?.suspendMobileFocusTrap();
+    return this.ctx.unifiedSettings?.open(section);
+  }
+
+  private openBillingFromAnalyst(): boolean | void | Promise<boolean | void> {
+    if (this.ctx.unifiedSettings && getAuthState().user) {
+      if (this.isAnalystMobileViewport()) this.analystFloatingHud?.suspendMobileFocusTrap();
+      return this.ctx.unifiedSettings.open('account');
+    }
+    if (typeof window !== 'undefined') {
+      window.open('https://www.worldmonitor.app/pro#pricing', '_blank', 'noopener,noreferrer');
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Make room for a WM Analyst map action: on phones the sheet peeks and a
+   * collapsed map is expanded and scrolled into view. Returns the Undo hook
+   * that puts the map, the #main scroll offset, and the window placement back.
+   */
+  private revealMapForAnalystAction(): (() => void) | undefined {
+    const mapSection = document.getElementById('mapSection');
+    const revealed = this.analystFloatingHud?.revealActionTarget(mapSection, 'map');
+    let prevMainScrollTop: number | null = null;
+    let expandedCollapsedMap = false;
+    if (revealed?.peeked && mapSection && !mapSection.classList.contains('hidden')) {
+      const main = document.getElementById('main');
+      // Read the offset before expanding: the resize can re-anchor #main's scroll.
+      if (main) prevMainScrollTop = main.scrollTop;
+      if (mapSection.classList.contains('collapsed')) {
+        expandedCollapsedMap = true;
+        this.setMobileMapCollapsed(mapSection, false);
+      }
+      if (main) scrollElementTo(main, 0);
+    }
+    if (!revealed?.restore && prevMainScrollTop === null && !expandedCollapsedMap) return undefined;
+    return () => {
+      revealed?.restore();
+      if (expandedCollapsedMap) {
+        const currentMapSection = document.getElementById('mapSection');
+        if (currentMapSection && !currentMapSection.classList.contains('collapsed')) {
+          this.setMobileMapCollapsed(currentMapSection, true);
+        }
+      }
+      if (prevMainScrollTop !== null) {
+        const main = document.getElementById('main');
+        if (main) scrollElementTo(main, prevMainScrollTop);
+      }
+    };
+  }
+
   /** Expand the mobile map (no-op if already expanded) so a banner's
    *  "View Region" fly-to is actually visible, then scroll it into view. */
   private revealMobileMap(): void {
@@ -3392,12 +3488,7 @@ export class PanelLayoutManager implements AppModule {
     // Map panel disabled in settings — nothing to reveal; scrolling to an
     // empty top would read as the tap doing nothing.
     if (mapSection.classList.contains('hidden')) return;
-    if (mapSection.classList.contains('collapsed')) {
-      mapSection.classList.remove('collapsed');
-      saveToStorage('mobile-map-collapsed', false);
-      this.updateMobileMapCollapseBtn(false);
-      window.dispatchEvent(new Event('resize'));
-    }
+    if (mapSection.classList.contains('collapsed')) this.setMobileMapCollapsed(mapSection, false);
     document.querySelector('.main-content')?.scrollTo({ top: 0 });
   }
 
@@ -4359,29 +4450,14 @@ export class PanelLayoutManager implements AppModule {
             waitForPanelLive: (panelId) => waitUntilPanelLive({
               isLive: () => isCatalogPanelLive(panelId, this.ctx.panels),
             }),
-            openSettings: (section) => {
-              if (this.ctx.isMobile || (typeof window !== 'undefined' && window.innerWidth <= 768)) {
-                this.analystFloatingHud?.close('control');
-              }
-              return this.ctx.unifiedSettings?.open(section);
-            },
+            openSettings: (section) => this.openSettingsFromAnalyst(section),
             closeSettings: () => this.ctx.unifiedSettings?.close(),
-            openBilling: () => {
-              if (this.ctx.unifiedSettings && getAuthState().user) {
-                if (this.ctx.isMobile || (typeof window !== 'undefined' && window.innerWidth <= 768)) {
-                  this.analystFloatingHud?.close('control');
-                }
-                return this.ctx.unifiedSettings.open('account');
-              }
-              if (typeof window !== 'undefined') {
-                window.open('https://www.worldmonitor.app/pro#pricing', '_blank', 'noopener,noreferrer');
-                return true;
-              }
-              return false;
-            },
+            openBilling: () => this.openBillingFromAnalyst(),
             getActiveTabId: () => this.getActiveTabId(),
             exitInvestigationOverlay: () => this.exitInvestigationOverlay(),
             syncUrlStateNow: this.callbacks.syncUrlStateNow,
+            onRevealPanel: (element) => this.analystFloatingHud?.revealActionTarget(element, 'panel') ?? undefined,
+            onRevealMap: () => this.revealMapForAnalystAction(),
           }));
         })
         .catch((err) => {
@@ -4750,7 +4826,7 @@ export class PanelLayoutManager implements AppModule {
     proBlock.appendChild(proIcon);
     proBlock.appendChild(proLabel);
     proBlock.appendChild(proBadge);
-    proBlock.addEventListener('click', () => this.openProWidgetCreator());
+    proBlock.addEventListener('click', () => void this.openProWidgetCreator());
     panelsGrid.appendChild(proBlock);
 
     const mcpBlock = document.createElement('button');
@@ -5037,8 +5113,8 @@ export class PanelLayoutManager implements AppModule {
     this.applyPanelSettings();
   }
 
-  private openProWidgetCreator(initialMessage?: string): void {
-    void launchWidgetBuilder({
+  private openProWidgetCreator(initialMessage?: string): Promise<WidgetBuilderLaunchOutcome> {
+    return launchWidgetBuilder({
       mode: 'create',
       tier: 'pro',
       initialMessage,

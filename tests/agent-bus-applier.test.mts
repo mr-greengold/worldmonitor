@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { applyAgentBusAction, applyAnalystActionWithUndo } from '../src/app/agent-bus-applier.ts';
+import { applyAgentBusAction, applyAnalystActionWithUndo, lookupInvestigationById } from '../src/app/agent-bus-applier.ts';
 import type { AppContext } from '../src/app/app-context.ts';
+import { noteInvestigationOpenRequested } from '../src/services/investigation-state.ts';
 import type { MapLayers, PanelConfig } from '../src/types/index.ts';
 import { DASHBOARD_TIME_RANGES } from '../shared/agent-bus-contract.ts';
 
@@ -481,10 +482,10 @@ describe('agent bus applier', () => {
     assert.deepEqual((ctx.map as { _calls: { switchToGlobeCalls: number[] } })._calls.switchToGlobeCalls, []);
   });
 
-  it('focuses a country bounding box without opening a briefing', () => {
+  it('focuses a country bounding box without opening a briefing', async () => {
     const ctx = makeCtx();
     const briefCalls: string[] = [];
-    const result = applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'DE' }, {
+    const result = await applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'DE' }, {
       ...entitled,
       getCountryMapFocus: (iso2) => iso2 === 'DE'
         ? { iso2: 'DE', lat: 51.1, lon: 10.4, zoom: 5, bbox: [5.8, 47.2, 15.0, 55.0] }
@@ -507,9 +508,9 @@ describe('agent bus applier', () => {
     assert.deepEqual(briefCalls, []);
   });
 
-  it('denies focus_country as geometry_unavailable when country GeoJSON is not loaded', () => {
+  it('denies focus_country as geometry_unavailable when country GeoJSON is not loaded', async () => {
     const ctx = makeCtx();
-    const result = applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'DE' }, {
+    const result = await applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'DE' }, {
       ...entitled,
       isCountryGeometryLoaded: () => false,
       getCountryMapFocus: () => ({
@@ -527,9 +528,9 @@ describe('agent bus applier', () => {
     );
   });
 
-  it('denies unknown country codes with a structured unknown_country result', () => {
+  it('denies unknown country codes with a structured unknown_country result', async () => {
     const ctx = makeCtx();
-    const result = applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'XX' }, {
+    const result = await applyAgentBusAction(ctx, { type: 'focus_country', iso2: 'XX' }, {
       ...entitled,
       isCountryGeometryLoaded: () => true,
       getCountryMapFocus: () => null,
@@ -704,12 +705,12 @@ describe('agent bus applier', () => {
     assert.equal(typeof result.undo, 'function');
 
     const undone = await result.undo!();
-    assert.equal(undone, true);
+    assert.equal(undone, 'undone');
     assert.deepEqual(enabledCalls, [['forecast', true], ['forecast', false]]);
     assert.equal(ctx.panelSettings.forecast.enabled, false);
   });
 
-  it('does not claim an unopened panel was opened and refuses enable_panel Undo after tab switch', async () => {
+  it('does not claim an unopened panel was opened and holds enable_panel Undo until the user is back on its tab', async () => {
     const ctx = makeCtx({
       panels: {},
       panelSettings: { forecast: { name: 'Forecasts', enabled: false } },
@@ -745,9 +746,13 @@ describe('agent bus applier', () => {
 
     // Switching to another tab must prevent stale Undo from mutating the new tab.
     currentTab = 'tab-b';
-    const undone = await result.undo!();
-    assert.equal(undone, false);
+    assert.equal(await result.undo!(), 'wrong_tab');
     assert.deepEqual(enabledCalls, [['forecast', true]]);
+
+    // Nothing changed on the original tab, so Undo works once the user is back there.
+    currentTab = 'tab-a';
+    assert.equal(await result.undo!(), 'undone');
+    assert.deepEqual(enabledCalls, [['forecast', true], ['forecast', false]]);
   });
 
   it('restores mutually exclusive choropleth layers on set_layers Undo', async () => {
@@ -767,7 +772,7 @@ describe('agent bus applier', () => {
     assert.equal((ctx.mapLayers as unknown as Record<string, boolean>).ciiChoropleth, false);
 
     const undone = await result.undo!();
-    assert.equal(undone, true);
+    assert.equal(undone, 'undone');
     assert.equal((ctx.mapLayers as unknown as Record<string, boolean>).resilienceScore, false);
     assert.equal((ctx.mapLayers as unknown as Record<string, boolean>).ciiChoropleth, true);
   });
@@ -792,7 +797,7 @@ describe('agent bus applier', () => {
     assert.equal(typeof result.undo, 'function');
 
     const undone = await result.undo!();
-    assert.equal(undone, true);
+    assert.equal(undone, 'undone');
     assert.equal(closeCalls, 1);
   });
 
@@ -864,12 +869,17 @@ describe('agent bus applier', () => {
         this.detail = init?.detail;
       }
     } as never;
+    let active: { investigationId: string; transient: boolean } | null = null;
+    let overlayCtx: AppContext | null = null;
     globalThis.window = {
-      dispatchEvent: (ev: { type: string; detail: unknown }) => {
+      dispatchEvent: (ev: { type: string; detail: { investigationId: string; transient: boolean } }) => {
         dispatched.push({ type: ev.type, detail: ev.detail });
+        active = ev.detail;
+        if (overlayCtx) overlayCtx.activeInvestigationOverlayId = ev.detail.investigationId;
         return true;
       },
     } as never;
+    const lookupInvestigation = async () => 'found' as const;
 
     try {
       let exitCalls = 0;
@@ -879,8 +889,9 @@ describe('agent bus applier', () => {
         ctx,
         { type: 'open_investigation', investigationId: 'inv-suez-2026' },
         {
-          getActiveInvestigation: () => null,
+          getActiveInvestigation: () => active,
           exitInvestigationOverlay: () => { exitCalls += 1; },
+          lookupInvestigation,
         },
       );
       assert.equal(freshResult.ok, true);
@@ -890,15 +901,17 @@ describe('agent bus applier', () => {
 
       dispatched.length = 0;
       const callOrder: string[] = [];
+      active = { investigationId: 'inv-prev-2026', transient: false };
       const replaceResult = await applyAnalystActionWithUndo(
         ctx,
         { type: 'open_investigation', investigationId: 'inv-new-2026' },
         {
-          getActiveInvestigation: () => ({ investigationId: 'inv-prev-2026', transient: false }),
+          getActiveInvestigation: () => active,
           exitInvestigationOverlay: () => {
             exitCalls += 1;
             callOrder.push('exitOverlay');
           },
+          lookupInvestigation,
         },
       );
       assert.equal(replaceResult.ok, true);
@@ -913,11 +926,23 @@ describe('agent bus applier', () => {
       // Captures an in-flight loading overlay directly from ctx.activeInvestigationOverlayId.
       dispatched.length = 0;
       const loadingCtx = makeCtx({ activeInvestigationOverlayId: 'inv-loading-a' } as Partial<AppContext>);
+      overlayCtx = loadingCtx;
+      const loadingOptions = { exitInvestigationOverlay: () => { exitCalls += 1; }, lookupInvestigation };
       const loadingReplace = await applyAnalystActionWithUndo(
         loadingCtx,
         { type: 'open_investigation', investigationId: 'inv-loading-b' },
-        { exitInvestigationOverlay: () => { exitCalls += 1; } },
+        loadingOptions,
       );
+      const superseded = await applyAnalystActionWithUndo(
+        loadingCtx,
+        { type: 'open_investigation', investigationId: 'inv-loading-c' },
+        loadingOptions,
+      );
+      assert.equal(await loadingReplace.undo!(), 'superseded', 'a later investigation survives the older Undo');
+      assert.equal(loadingCtx.activeInvestigationOverlayId, 'inv-loading-c');
+      await superseded.undo!();
+      assert.equal(loadingCtx.activeInvestigationOverlayId, 'inv-loading-b');
+      dispatched.length = 0;
       assert.equal(loadingReplace.ok, true);
       await loadingReplace.undo!();
       assert.deepEqual(dispatched.at(-1), {
@@ -928,5 +953,699 @@ describe('agent bus applier', () => {
       globalThis.window = origWindow;
       globalThis.CustomEvent = origCustomEvent;
     }
+  });
+  describe('Undo only reverts state its action still owns', () => {
+    function makeViewportCtx() {
+      let token = 0;
+      let view = 'global';
+      let center = { lat: 0, lon: 0 };
+      let globe = false;
+      let timeRange = '7d';
+      let humanGestures = 0;
+      const setCenterCalls: Array<[number, number, number | undefined]> = [];
+      const ctx = makeCtx();
+      Object.assign(ctx.map as object, {
+        setView: (next: string) => { view = next; return ++token; },
+        setCenter: (lat: number, lon: number, zoom?: number) => {
+          setCenterCalls.push([lat, lon, zoom]);
+          center = { lat, lon };
+          return ++token;
+        },
+        isViewportActionCurrent: (t: number) => t === token,
+        getViewportAuthorityToken: () => humanGestures,
+        getViewportActionToken: () => token,
+        getState: () => ({ view, zoom: 2 }),
+        getCenter: () => center,
+        setTimeRange: (range: string) => { timeRange = range; },
+        getTimeRange: () => timeRange,
+        isGlobeMode: () => globe,
+        switchToGlobe: () => { globe = true; center = { lat: 0, lon: -4.7082 }; },
+        switchToFlat: () => { globe = false; },
+      });
+      return {
+        ctx,
+        get view() { return view; },
+        get timeRange() { return timeRange; },
+        drag: () => { humanGestures += 1; center = { lat: 35, lon: 105 }; },
+        tapMapControl: () => { humanGestures += 1; },
+        settle: () => { center = { lat: center.lat, lon: center.lon + 0.23 }; },
+        setCenterCalls,
+      };
+    }
+
+    it('refuses an older set_view Undo after a newer action moved the map', async () => {
+      const harness = makeViewportCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      const asia = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'asia' });
+
+      assert.equal(await europe.undo!(), 'superseded');
+      assert.equal(harness.view, 'asia', 'the newer Asia change survives the older Undo');
+
+      assert.equal(await asia.undo!(), 'undone');
+      assert.equal(harness.view, 'eu');
+    });
+
+    it('refuses set_view Undo after the user changed the region by hand', async () => {
+      const harness = makeViewportCtx();
+      const africa = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'africa' });
+      harness.ctx.map!.setView('latam' as never);
+
+      assert.equal(await africa.undo!(), 'superseded');
+      assert.equal(harness.view, 'latam');
+    });
+
+    it('refuses set_view Undo after the user dragged the map', async () => {
+      const harness = makeViewportCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      harness.drag();
+
+      assert.equal(await europe.undo!(), 'superseded');
+      assert.equal(harness.view, 'eu');
+      assert.deepEqual(harness.setCenterCalls, []);
+    });
+
+    it('undoes focus_country to the camera it replaced, not the one before geometry loaded', async () => {
+      const harness = makeViewportCtx();
+      let loaded = false;
+      let releaseGeometry!: () => void;
+      const geometry = new Promise<void>((resolve) => { releaseGeometry = () => { loaded = true; resolve(); }; });
+      const focusing = applyAnalystActionWithUndo(harness.ctx, { type: 'focus_country', iso2: 'JP' }, {
+        isCountryGeometryLoaded: () => loaded,
+        loadCountryGeometry: () => geometry,
+        getCountryMapFocus: (iso2) => ({ iso2, lat: 36, lon: 138, zoom: 4 }),
+      });
+      harness.ctx.map!.setCenter(10, 20, 2);
+      releaseGeometry();
+      const japan = await focusing;
+
+      assert.equal(await japan.undo!(), 'undone');
+      assert.deepEqual(harness.setCenterCalls.at(-1), [10, 20, 2], 'Undo returns to the move made while geometry loaded');
+    });
+
+    it('still undoes set_view after a click on an in-map control that left the camera alone', async () => {
+      const harness = makeViewportCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      harness.tapMapControl();
+
+      assert.equal(await europe.undo!(), 'undone');
+      assert.equal(harness.view, 'global');
+    });
+
+    // The globe animates programmatic moves: getCenter/getState read the live camera,
+    // so right after setCenter returns they still report the start of the tween.
+    function makeAnimatedGlobeCtx() {
+      let token = 0;
+      let view = 'global';
+      let camera = { lat: 0, lon: 0, zoom: 2 };
+      let target: { lat: number; lon: number; zoom: number } | null = null;
+      let humanGestures = 0;
+      let surfaceGestures = 0;
+      let releaseSettle: (() => void) | null = null;
+      const ctx = makeCtx();
+      Object.assign(ctx.map as object, {
+        setView: (next: string) => { view = next; return ++token; },
+        setCenter: (lat: number, lon: number, zoom?: number) => {
+          target = { lat, lon, zoom: zoom ?? camera.zoom };
+          return ++token;
+        },
+        isViewportActionCurrent: (t: number) => t === token,
+        getViewportAuthorityToken: () => humanGestures,
+        getMapSurfaceGestureToken: () => surfaceGestures,
+        getViewportActionToken: () => token,
+        whenViewportSettled: () => new Promise<void>((resolve) => { releaseSettle = resolve; }),
+        getState: () => ({ view, zoom: camera.zoom }),
+        getCenter: () => ({ lat: camera.lat, lon: camera.lon }),
+        isGlobeMode: () => true,
+      });
+      return {
+        ctx,
+        get view() { return view; },
+        land: async () => {
+          if (target) camera = { ...target };
+          releaseSettle?.();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        },
+        autoRotate: () => { camera = { ...camera, lon: camera.lon + 12 }; },
+        tapMapControl: () => { humanGestures += 1; },
+        tapGlobe: () => { humanGestures += 1; },
+        drag: () => { humanGestures += 1; surfaceGestures += 1; camera = { ...camera, lat: camera.lat - 20 }; },
+        dragSideways: () => { humanGestures += 1; surfaceGestures += 1; camera = { ...camera, lon: camera.lon - 20 }; },
+      };
+    }
+
+    it('still undoes set_view on the animated globe after an in-map control tap', async () => {
+      const harness = makeAnimatedGlobeCtx();
+      const japan = await applyAnalystActionWithUndo(harness.ctx, { type: 'focus_country', iso2: 'JP' }, {
+        getCountryMapFocus: (iso2) => ({ iso2, lat: 36, lon: 138, zoom: 4 }),
+      });
+      await harness.land();
+      harness.tapMapControl();
+
+      assert.equal(await japan.undo!(), 'undone');
+    });
+
+    it('still undoes on the globe after idle auto-rotation and an in-map control tap', async () => {
+      const harness = makeAnimatedGlobeCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      await harness.land();
+      harness.autoRotate();
+      harness.tapMapControl();
+
+      assert.equal(await europe.undo!(), 'undone');
+      assert.equal(harness.view, 'global');
+    });
+
+    it('still undoes on the auto-rotating globe after a tap on the globe itself', async () => {
+      const harness = makeAnimatedGlobeCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      await harness.land();
+      harness.autoRotate();
+      harness.tapGlobe();
+
+      assert.equal(await europe.undo!(), 'undone');
+    });
+
+    it('refuses globe Undo after the user dragged the globe sideways', async () => {
+      const harness = makeAnimatedGlobeCtx();
+      const europe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_view', view: 'eu' });
+      await harness.land();
+      harness.dragSideways();
+
+      assert.equal(await europe.undo!(), 'superseded');
+      assert.equal(harness.view, 'eu');
+    });
+
+    it('refuses globe Undo after the user dragged the globe', async () => {
+      const harness = makeAnimatedGlobeCtx();
+      const japan = await applyAnalystActionWithUndo(harness.ctx, { type: 'focus_country', iso2: 'JP' }, {
+        getCountryMapFocus: (iso2) => ({ iso2, lat: 36, lon: 138, zoom: 4 }),
+      });
+      await harness.land();
+      harness.drag();
+
+      assert.equal(await japan.undo!(), 'superseded');
+    });
+
+    it('refuses set_layers Undo after the layer was changed again', async () => {
+      const harness = makeViewportCtx();
+      const layerCalls: Array<[string, boolean]> = [];
+      const options = {
+        applyLayerChange: (layer: keyof MapLayers, enabled: boolean) => {
+          layerCalls.push([layer, enabled]);
+          harness.ctx.mapLayers[layer] = enabled;
+        },
+      };
+      harness.ctx.mapLayers.conflicts = false;
+      const on = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_layers', layers: { conflicts: true } }, options);
+      assert.equal(on.ok, true);
+      harness.ctx.mapLayers.conflicts = false;
+      layerCalls.length = 0;
+
+      assert.equal(await on.undo!(), 'superseded');
+      assert.deepEqual(layerCalls, [], 'no layer is touched by the stale Undo');
+      assert.equal(harness.ctx.mapLayers.conflicts, false);
+    });
+
+    it('refuses set_map_mode Undo after the renderer was switched back', async () => {
+      const harness = makeViewportCtx();
+      const toGlobe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_map_mode', mode: '3d' });
+      assert.equal(toGlobe.ok, true);
+      harness.ctx.map!.switchToFlat();
+
+      assert.equal(await toGlobe.undo!(), 'superseded');
+      assert.equal(harness.ctx.map!.isGlobeMode(), false);
+      assert.deepEqual(harness.setCenterCalls, []);
+    });
+
+    it('keeps a manual pan when undoing set_map_mode', async () => {
+      const harness = makeViewportCtx();
+      const toGlobe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_map_mode', mode: '3d' });
+      harness.drag();
+
+      assert.equal(await toGlobe.undo!(), 'undone');
+      assert.deepEqual(harness.setCenterCalls, [], 'the pre-action centre does not overwrite the pan');
+    });
+
+    it('keeps a later programmatic move when undoing set_map_mode', async () => {
+      const harness = makeViewportCtx();
+      const toGlobe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_map_mode', mode: '3d' });
+      harness.ctx.map!.setCenter(35, 139, 5);
+
+      assert.equal(await toGlobe.undo!(), 'undone');
+      assert.deepEqual(harness.setCenterCalls, [[35, 139, 5]], 'Tokyo survives the mode Undo');
+    });
+
+    it('refuses set_time_range Undo after the range changed again', async () => {
+      const harness = makeViewportCtx();
+      const range = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_time_range', timeRange: '24h' });
+      harness.ctx.map!.setTimeRange('48h' as never);
+
+      assert.equal(await range.undo!(), 'superseded');
+      assert.equal(harness.timeRange, '48h');
+    });
+
+    it('restores the pre-action centre when undoing set_map_mode', async () => {
+      const harness = makeViewportCtx();
+      const toGlobe = await applyAnalystActionWithUndo(harness.ctx, { type: 'set_map_mode', mode: '3d' });
+      assert.equal(toGlobe.ok, true);
+      harness.settle();
+
+      assert.equal(await toGlobe.undo!(), 'undone');
+      assert.deepEqual(harness.setCenterCalls.at(-1), [0, 0, 2]);
+    });
+  });
+
+  it('denies open_investigation for an id that does not exist', async () => {
+    const dispatched: string[] = [];
+    const origWindow = globalThis.window;
+    globalThis.window = { dispatchEvent: (ev: { type: string }) => { dispatched.push(ev.type); return true; } } as never;
+    try {
+      const result = await applyAnalystActionWithUndo(
+        makeCtx(),
+        { type: 'open_investigation', investigationId: 'inv_does-not-exist-42' },
+        { lookupInvestigation: async () => 'missing' },
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'investigation_not_found');
+      assert.deepEqual(dispatched, []);
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  it('still opens the War Room when the investigation lookup is inconclusive', async () => {
+    const dispatched: string[] = [];
+    const origWindow = globalThis.window;
+    const origCustomEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class { detail: unknown; constructor(_t: string, init?: { detail?: unknown }) { this.detail = init?.detail; } } as never;
+    globalThis.window = {
+      dispatchEvent: (ev: { detail: { investigationId: string } }) => { dispatched.push(ev.detail.investigationId); return true; },
+    } as never;
+    try {
+      const result = await applyAgentBusAction(makeCtx(), { type: 'open_investigation', investigationId: 'inv_a' }, {
+        lookupInvestigation: async () => 'unknown',
+      });
+      assert.equal(result.ok, true);
+      assert.deepEqual(dispatched, ['inv_a']);
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.CustomEvent = origCustomEvent;
+    }
+  });
+
+  it('maps investigation lookups so only a confirmed absence counts as missing', async () => {
+    assert.equal(await lookupInvestigationById('inv_a', async () => ({ investigation: { id: 'inv_a' } })), 'found');
+    assert.equal(await lookupInvestigationById('inv_a', async () => ({ investigation: undefined, unavailable: true })), 'unknown');
+    assert.equal(await lookupInvestigationById('inv_a', async () => { throw new Error('network'); }), 'unknown');
+    assert.equal(await lookupInvestigationById('inv_a', async () => ({ investigation: undefined, unavailable: false })), 'missing');
+  });
+
+  it('drops an older open_investigation whose lookup finishes after a newer one', async () => {
+    const dispatched: string[] = [];
+    const origWindow = globalThis.window;
+    const origCustomEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class { detail: unknown; constructor(_t: string, init?: { detail?: unknown }) { this.detail = init?.detail; } } as never;
+    globalThis.window = {
+      dispatchEvent: (ev: { detail: { investigationId: string } }) => { dispatched.push(ev.detail.investigationId); return true; },
+    } as never;
+    try {
+      let releaseA!: () => void;
+      const slowA = new Promise<void>((resolve) => { releaseA = resolve; });
+      const ctx = makeCtx();
+      const lookupInvestigation = async (id: string) => {
+        if (id === 'inv_a') await slowA;
+        return 'found' as const;
+      };
+      const openA = applyAgentBusAction(ctx, { type: 'open_investigation', investigationId: 'inv_a' }, { lookupInvestigation });
+      const openB = await applyAgentBusAction(ctx, { type: 'open_investigation', investigationId: 'inv_b' }, { lookupInvestigation });
+      releaseA();
+      const resultA = await openA;
+
+      assert.equal(openB.ok, true);
+      assert.equal(resultA.ok, false);
+      assert.equal(resultA.reason, 'superseded');
+      assert.deepEqual(dispatched, ['inv_b']);
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.CustomEvent = origCustomEvent;
+    }
+  });
+
+  it('drops an analyst open_investigation when the user opened a pinned investigation during the lookup', async () => {
+    const dispatched: string[] = [];
+    const origWindow = globalThis.window;
+    const origCustomEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class { detail: unknown; constructor(_t: string, init?: { detail?: unknown }) { this.detail = init?.detail; } } as never;
+    globalThis.window = {
+      dispatchEvent: (ev: { detail: { investigationId: string } }) => { dispatched.push(ev.detail.investigationId); return true; },
+    } as never;
+    try {
+      const result = await applyAgentBusAction(makeCtx(), { type: 'open_investigation', investigationId: 'inv_a' }, {
+        lookupInvestigation: async () => {
+          noteInvestigationOpenRequested();
+          return 'found';
+        },
+      });
+
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'superseded');
+      assert.deepEqual(dispatched, [], 'the pinned investigation stays in the War Room');
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.CustomEvent = origCustomEvent;
+    }
+  });
+
+  it('drops an analyst open_investigation when the user exited or pinned the overlay during the lookup', async () => {
+    const dispatched: string[] = [];
+    const origWindow = globalThis.window;
+    const origCustomEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class { detail: unknown; constructor(_t: string, init?: { detail?: unknown }) { this.detail = init?.detail; } } as never;
+    globalThis.window = {
+      dispatchEvent: (ev: { detail: { investigationId: string } }) => { dispatched.push(ev.detail.investigationId); return true; },
+    } as never;
+    try {
+      const ctx = makeCtx();
+      ctx.activeInvestigationOverlayId = 'inv_current';
+      const result = await applyAgentBusAction(ctx, { type: 'open_investigation', investigationId: 'inv_a' }, {
+        lookupInvestigation: async () => {
+          ctx.activeInvestigationOverlayId = null;
+          return 'found';
+        },
+      });
+
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'superseded');
+      assert.deepEqual(dispatched, []);
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.CustomEvent = origCustomEvent;
+    }
+  });
+
+  it('waits for country geometry before denying focus_country', async () => {
+    let loaded = false;
+    const result = await applyAgentBusAction(makeCtx(), { type: 'focus_country', iso2: 'FR' }, {
+      isCountryGeometryLoaded: () => loaded,
+      loadCountryGeometry: async () => { loaded = true; },
+      getCountryMapFocus: (iso2) => ({ iso2, lat: 46, lon: 2, zoom: 5 }),
+    });
+    assert.equal(result.ok, true);
+  });
+
+  it('restores scrollable ancestor containers and analyst window placement on open_panel Undo', async () => {
+    const scrollContainer = {
+      scrollTop: 120,
+      scrollHeight: 2400,
+      clientHeight: 800,
+      parentElement: null,
+      scrollTo(opts: { top?: number }) {
+        if (typeof opts?.top === 'number') this.scrollTop = opts.top;
+      },
+    };
+    const panelEl = {
+      parentElement: scrollContainer,
+      classList: { contains: () => false },
+      style: { display: '' },
+      scrollIntoView(opts?: ScrollIntoViewOptions) {
+        scrollContainer.scrollTop = opts?.block === 'start' ? 600 : 780;
+      },
+    };
+    const ctx = makeCtx({
+      panels: {
+        cii: {
+          show: () => {},
+          hide: () => {},
+          getElement: () => panelEl,
+        } as never,
+      },
+      panelSettings: {
+        cii: { name: 'CII', enabled: true, priority: 1 },
+      },
+    });
+
+    let revealedPanelId: string | null = null;
+    let restoredPlacement = 0;
+    const result = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'open_panel', panelId: 'cii', label: 'Open CII' },
+      {
+        getPanelConfig: () => ({ name: 'CII', enabled: true, priority: 1 }),
+        isPanelAllowed: () => true,
+        onRevealPanel: (_el, panelId) => {
+          revealedPanelId = panelId;
+          return {
+            peeked: false,
+            restore: () => { restoredPlacement += 1; },
+          };
+        },
+      },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(revealedPanelId, 'cii');
+    assert.equal(scrollContainer.scrollTop, 780);
+    assert.equal(typeof result.undo, 'function');
+
+    const undone = await result.undo!();
+    assert.equal(undone, 'undone');
+    assert.equal(scrollContainer.scrollTop, 120, 'Undo must restore the actual scroll container');
+    assert.equal(restoredPlacement, 1, 'Undo must restore the analyst floating window placement');
+  });
+
+  it('calls onRevealMap for set_view and restores placement on Undo', async () => {
+    const ctx = makeCtx();
+    (ctx.map as { getState?: () => { view: string; zoom: number } }).getState = () => ({
+      view: 'global',
+      zoom: 2,
+    });
+    (ctx.map as { getCenter?: () => { lat: number; lon: number } }).getCenter = () => ({
+      lat: 20,
+      lon: 0,
+    });
+
+    let mapRevealed = 0;
+    let mapRestored = 0;
+    const result = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'set_view', view: 'eu', label: 'Show Europe' },
+      {
+        onRevealMap: () => {
+          mapRevealed += 1;
+          return () => { mapRestored += 1; };
+        },
+      },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(mapRevealed, 1);
+
+    const undone = await result.undo!();
+    assert.equal(undone, 'undone');
+    assert.equal(mapRestored, 1);
+  });
+
+  it('calls onRevealMap for set_layers and set_map_mode and restores placement on Undo', async () => {
+    const ctx = makeCtx();
+    ctx.map!.isDeckGLActive = () => true;
+
+    let layerReveals = 0;
+    let layerRestores = 0;
+    const layerResult = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'set_layers', layers: { conflicts: true }, label: 'Enable Conflicts' },
+      {
+        ...entitled,
+        onRevealMap: () => {
+          layerReveals += 1;
+          return () => { layerRestores += 1; };
+        },
+      },
+    );
+    assert.equal(layerResult.ok, true);
+    assert.equal(layerReveals, 1);
+    assert.equal(await layerResult.undo!(), 'undone');
+    assert.equal(layerRestores, 1);
+
+    let modeReveals = 0;
+    let modeRestores = 0;
+    const modeResult = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'set_map_mode', mode: '3d', label: 'Switch to 3D Globe' },
+      {
+        ...entitled,
+        onRevealMap: () => {
+          modeReveals += 1;
+          return () => { modeRestores += 1; };
+        },
+      },
+    );
+    assert.equal(modeResult.ok, true);
+    assert.equal(modeReveals, 1);
+    assert.equal(await modeResult.undo!(), 'undone');
+    assert.equal(modeRestores, 1);
+  });
+
+  it('restores scrollable ancestor containers on enable_panel Undo', async () => {
+    const scrollContainer = {
+      scrollTop: 140,
+      scrollHeight: 2400,
+      clientHeight: 800,
+      parentElement: null,
+      scrollTo(opts: { top?: number }) {
+        if (typeof opts?.top === 'number') this.scrollTop = opts.top;
+      },
+    };
+    const panelEl = {
+      parentElement: scrollContainer,
+      classList: { contains: () => false },
+      style: { display: '' },
+      scrollIntoView() {
+        scrollContainer.scrollTop = 910;
+      },
+    };
+    const ctx = makeCtx({
+      panels: {},
+      panelSettings: { forecast: { name: 'Forecasts', enabled: false } },
+    });
+
+    const result = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'enable_panel', panelId: 'forecast', openAfter: true },
+      {
+        ...entitled,
+        setPanelEnabled: (panelId, enabled) => {
+          ctx.panelSettings[panelId] = { name: 'Forecasts', enabled };
+          if (enabled) {
+            ctx.panels[panelId] = { show: () => {}, hide: () => {}, getElement: () => panelEl } as never;
+          }
+          return {
+            ok: true,
+            status: 'applied',
+            panelId,
+            requestedEnabled: enabled,
+            effectiveEnabled: enabled,
+            changed: true,
+            message: enabled ? 'Enabled' : 'Disabled',
+          };
+        },
+        waitForPanelLive: async () => {},
+      },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(scrollContainer.scrollTop, 910, 'enable_panel scrolls the opened panel into view');
+    assert.equal(await result.undo!(), 'undone');
+    assert.equal(scrollContainer.scrollTop, 140, 'enable_panel Undo must restore the scroll container');
+  });
+
+  it('restores enable_panel reveal placement only when Undo succeeds', async () => {
+    const panel = makePanel();
+    const ctx = makeCtx({
+      panels: {},
+      panelSettings: { forecast: { name: 'Forecasts', enabled: false } },
+    });
+    let allowDisable = false;
+    let revealRestores = 0;
+
+    const result = await applyAnalystActionWithUndo(
+      ctx,
+      { type: 'enable_panel', panelId: 'forecast', openAfter: true },
+      {
+        ...entitled,
+        setPanelEnabled: (panelId, enabled) => {
+          if (!enabled && !allowDisable) {
+            return {
+              ok: false,
+              status: 'denied',
+              panelId,
+              requestedEnabled: enabled,
+              effectiveEnabled: true,
+              changed: false,
+              message: 'Blocked',
+            };
+          }
+          ctx.panelSettings[panelId] = { name: 'Forecasts', enabled };
+          if (enabled) ctx.panels[panelId] = panel.panel as never;
+          return {
+            ok: true,
+            status: 'applied',
+            panelId,
+            requestedEnabled: enabled,
+            effectiveEnabled: enabled,
+            changed: true,
+            message: enabled ? 'Enabled' : 'Disabled',
+          };
+        },
+        waitForPanelLive: async () => {},
+        onRevealPanel: () => ({
+          peeked: false,
+          restore: () => { revealRestores += 1; },
+        }),
+      },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(await result.undo!(), 'failed');
+    assert.equal(revealRestores, 0, 'failed Undo must not restore reveal placement');
+
+    allowDisable = true;
+    const second = await applyAnalystActionWithUndo(
+      makeCtx({ panels: {}, panelSettings: { forecast: { name: 'Forecasts', enabled: false } } }),
+      { type: 'enable_panel', panelId: 'forecast', openAfter: true },
+      {
+        ...entitled,
+        setPanelEnabled: (panelId, enabled) => {
+          if (enabled) panel.showCalls;
+          return {
+            ok: true,
+            status: 'applied',
+            panelId,
+            requestedEnabled: enabled,
+            effectiveEnabled: enabled,
+            changed: true,
+            message: enabled ? 'Enabled' : 'Disabled',
+          };
+        },
+        waitForPanelLive: async () => {},
+        onRevealPanel: () => ({
+          peeked: false,
+          restore: () => { revealRestores += 1; },
+        }),
+      },
+    );
+    assert.equal(second.ok, true);
+    assert.equal(await second.undo!(), 'undone');
+    assert.equal(revealRestores, 0, 'panel was not mounted in second ctx so no panel reveal occurred');
+
+    const thirdCtx = makeCtx({ panels: {}, panelSettings: { forecast: { name: 'Forecasts', enabled: false } } });
+    const third = await applyAnalystActionWithUndo(
+      thirdCtx,
+      { type: 'enable_panel', panelId: 'forecast', openAfter: true },
+      {
+        ...entitled,
+        setPanelEnabled: (panelId, enabled) => {
+          thirdCtx.panelSettings[panelId] = { name: 'Forecasts', enabled };
+          if (enabled) thirdCtx.panels[panelId] = panel.panel as never;
+          return {
+            ok: true,
+            status: 'applied',
+            panelId,
+            requestedEnabled: enabled,
+            effectiveEnabled: enabled,
+            changed: true,
+            message: enabled ? 'Enabled' : 'Disabled',
+          };
+        },
+        waitForPanelLive: async () => {},
+        onRevealPanel: () => ({
+          peeked: false,
+          restore: () => { revealRestores += 1; },
+        }),
+      },
+    );
+    assert.equal(third.ok, true);
+    assert.equal(await third.undo!(), 'undone');
+    assert.equal(revealRestores, 1, 'successful Undo restores reveal placement once');
   });
 });

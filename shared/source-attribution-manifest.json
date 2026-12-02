@@ -1481,6 +1481,12 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/preview-readout-digest.mjs"
+        },
+        {
+          "path": "server/_shared/internal-mcp/readers/resend.ts"
+        },
+        {
           "path": "server/worldmonitor/leads/v1/register-interest.ts"
         },
         {
@@ -3248,6 +3254,20 @@
         },
         {
           "path": "src/config/mcp-agent-clients.ts"
+        }
+      ]
+    },
+    {
+      "host": "claude.com",
+      "provider": "Claude link",
+      "kind": "structured",
+      "observed": true,
+      "license": "Excluded: documentation/UI link",
+      "attribution": "Excluded from the provider count: UI link, not an ingested source.",
+      "status": "excluded",
+      "references": [
+        {
+          "path": "api/oauth-authorization-server.ts"
         }
       ]
     },
@@ -15198,6 +15218,9 @@
         },
         {
           "path": "scripts/sync-sentry-convex-probe-filters.mjs"
+        },
+        {
+          "path": "server/_shared/internal-mcp/readers/sentry.ts"
         }
       ]
     },
@@ -22930,6 +22953,9 @@
           "path": "api/oauth-protected-resource.ts"
         },
         {
+          "path": "api/oauth/_ema-assertion.ts"
+        },
+        {
           "path": "api/story.js"
         },
         {
@@ -23072,6 +23098,9 @@
         },
         {
           "path": "src/components/CountryDeepDivePanel.ts"
+        },
+        {
+          "path": "src/components/EnterpriseSeatsSection.ts"
         },
         {
           "path": "src/components/RuntimeConfigPanel.ts"

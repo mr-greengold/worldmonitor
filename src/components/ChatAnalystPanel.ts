@@ -28,9 +28,11 @@ import {
   parseAgentBusAction,
   type AgentBusAction,
   type AnalystActionExecutionTier,
+  type AnalystUndoOutcome,
   type DashboardControlAction,
   type EnablePanelAction,
   type OpenBillingAction,
+  type SuggestWidgetAction,
 } from '../../shared/agent-bus-actions';
 
 const API_URL = '/api/chat-analyst';
@@ -112,7 +114,7 @@ interface DashboardControlResult {
   reason?: string;
   message: string;
   targets: Array<{ target: string; status: DashboardControlStatus; reason?: string }>;
-  undo?: () => boolean | Promise<boolean>;
+  undo?: () => Promise<AnalystUndoOutcome>;
 }
 
 type DashboardActionHandler = (
@@ -159,6 +161,15 @@ function defaultActionLabel(action: AgentBusAction): string {
   }
 }
 
+/** Status text after a handoff opens: names the destination, whatever label the chip carried. */
+function handoffOpenedText(action: AgentBusAction | undefined, label: string): string {
+  if (action?.type === 'suggest-widget') return 'Opened the widget creator';
+  if (action?.type === 'open_billing') {
+    return action.intent === 'manage' ? 'Opened Account & Billing' : 'Opened Account & Plans';
+  }
+  return `Opened ${label.replace(/^Open\s+/i, '')}`;
+}
+
 function enablePanelLabelFromOpenAction(label: string | undefined, panelId: string): string {
   const cleaned = label?.replace(/^Open\s+/i, '').trim();
   return `Enable & open ${cleaned || panelId}`;
@@ -182,6 +193,8 @@ export class ChatAnalystPanel extends Panel {
   private clearBtnEl: HTMLButtonElement | null = null;
   private exportBtnEl: HTMLButtonElement | null = null;
   private contentDelegationAttached = false;
+  private scrollToBottomRaf: number | null = null;
+  private readonly actionFooters = new WeakMap<HTMLElement, HTMLElement>();
 
   constructor() {
     super({
@@ -520,9 +533,30 @@ export class ChatAnalystPanel extends Panel {
   }
 
   private insertActionNode(bubble: HTMLElement, node: HTMLElement): void {
-    const body = bubble.querySelector('.chat-msg-body');
-    if (body) bubble.insertBefore(node, body);
-    else bubble.appendChild(node);
+    let footer = this.actionFooters.get(bubble);
+    if (!footer || footer.parentNode !== bubble) {
+      footer = h('div', { className: 'chat-action-chips' });
+      bubble.appendChild(footer);
+      this.actionFooters.set(bubble, footer);
+    }
+    footer.appendChild(node);
+    this.keepActionNodeInView(node);
+  }
+
+  private keepActionNodeInView(node: HTMLElement): void {
+    if (this.messagesEl.lastElementChild?.contains(node)) {
+      this.scrollToBottom();
+      return;
+    }
+    this.cancelPendingScrollToBottom();
+    const containerRect = this.messagesEl.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    if (containerRect.height <= 0 || nodeRect.height <= 0) return;
+    if (nodeRect.top < containerRect.top) {
+      this.messagesEl.scrollTop += nodeRect.top - containerRect.top;
+    } else if (nodeRect.bottom > containerRect.bottom) {
+      this.messagesEl.scrollTop += nodeRect.bottom - containerRect.bottom;
+    }
   }
 
   private renderActionChip(bubble: HTMLElement, action: unknown): void {
@@ -544,19 +578,29 @@ export class ChatAnalystPanel extends Panel {
       chip.type = 'button';
       chip.className = 'chat-action-chip chat-action-chip--confirm';
       chip.dataset.actionType = 'pin_investigation';
+      chip.dataset.actionTier = 'confirm';
       chip.dataset.investigationId = parsedAction.investigationId;
       chip.textContent = `${parsedAction.label ?? `Pin ${parsedAction.investigationId}`} →`;
+      trackAnalystControlAction('pin_investigation', 'proposed', undefined, 'confirm');
       chip.addEventListener('click', () => {
+        if (chip.disabled) return;
         chip.disabled = true;
         window.dispatchEvent(new CustomEvent('wm:pin-investigation-request', {
           detail: {
             investigationId: parsedAction.investigationId,
             onSuccess: () => {
+              trackAnalystControlAction('pin_investigation', 'confirmed', undefined, 'confirm');
               chip.textContent = `Pinned: ${parsedAction.investigationId}`;
             },
             onError: () => {
+              trackAnalystControlAction('pin_investigation', 'denied', 'action_error', 'confirm');
               chip.disabled = false;
               chip.textContent = `Pin failed — retry ${parsedAction.investigationId}`;
+            },
+            onCancel: () => {
+              trackAnalystControlAction('pin_investigation', 'skipped', 'account_changed', 'confirm');
+              chip.disabled = false;
+              chip.textContent = `${parsedAction.label ?? `Pin ${parsedAction.investigationId}`} →`;
             },
           },
         }));
@@ -566,18 +610,7 @@ export class ChatAnalystPanel extends Panel {
     }
 
     if (parsedAction.type === 'suggest-widget') {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'chat-action-chip chat-action-chip--handoff';
-      chip.dataset.actionType = 'suggest-widget';
-      chip.textContent = `${parsedAction.label} →`;
-      chip.addEventListener('click', () => {
-        this.element.dispatchEvent(new CustomEvent('wm:open-widget-creator', {
-          bubbles: true,
-          detail: { initialMessage: parsedAction.prefill },
-        }));
-      });
-      this.insertActionNode(bubble, chip);
+      this.renderHandoffActionChip(bubble, parsedAction);
       return;
     }
 
@@ -612,6 +645,34 @@ export class ChatAnalystPanel extends Panel {
         targets: [],
       };
     }
+  }
+
+  private async runHandoffAction(action: DashboardControlAction | SuggestWidgetAction): Promise<DashboardControlResult> {
+    if (action.type !== 'suggest-widget') return this.runDashboardAction(action);
+    const detail: { initialMessage: string; launch?: Promise<string> } = { initialMessage: action.prefill };
+    this.element.dispatchEvent(new CustomEvent('wm:open-widget-creator', { bubbles: true, detail }));
+    const outcome = await (detail.launch ?? Promise.resolve('failed')).catch(() => 'failed');
+    if (outcome === 'gated') {
+      return {
+        ok: false,
+        status: 'skipped',
+        label: action.label,
+        reason: 'gated',
+        message: 'Sign in or upgrade to open the widget creator.',
+        targets: [],
+      };
+    }
+    if (outcome === 'failed' || outcome === 'stale') {
+      return {
+        ok: false,
+        status: outcome === 'failed' ? 'denied' : 'skipped',
+        label: action.label,
+        reason: outcome === 'failed' ? 'action_error' : 'stale',
+        message: 'The widget creator did not open.',
+        targets: [],
+      };
+    }
+    return { ok: true, status: 'applied', label: action.label, message: 'Opened the widget creator.', targets: [] };
   }
 
   private async executeAutoUndoAction(
@@ -695,7 +756,7 @@ export class ChatAnalystPanel extends Panel {
 
   private renderHandoffActionChip(
     bubble: HTMLElement,
-    action: DashboardControlAction,
+    action: DashboardControlAction | SuggestWidgetAction,
     proposalReason?: string,
   ): void {
     const reason = proposalReason ?? (action.type === 'open_billing' ? action.intent : undefined);
@@ -709,15 +770,23 @@ export class ChatAnalystPanel extends Panel {
     btn.dataset.actionTier = 'handoff';
     const label = defaultActionLabel(action);
     btn.textContent = `${label} \u2192`;
-    btn.title = action.reason ?? label;
+    btn.title = ('reason' in action ? action.reason : undefined) ?? label;
 
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
       void (async () => {
-        const result = await this.runDashboardAction(action);
+        const result = await this.runHandoffAction(action);
         trackAnalystControlAction(action.type, result.ok ? 'applied' : result.status, result.reason, 'handoff');
-        if (!result.ok) {
-          this.populateStatusRow(row, result, action, 'handoff');
+        if (!result.ok && (result.reason === 'action_error' || result.reason === 'stale' || result.reason === 'gated')) {
+          btn.disabled = false;
+          btn.textContent = result.reason === 'gated'
+            ? 'Sign in or upgrade \u2192'
+            : `Retry ${label} \u2192`;
+          btn.title = result.message;
+          return;
         }
+        this.populateStatusRow(row, result, action, 'handoff');
       })();
     });
 
@@ -747,12 +816,12 @@ export class ChatAnalystPanel extends Panel {
     const chip = document.createElement('span');
     chip.className = `chat-action-chip chat-action-chip--control chat-action-chip--${result.ok ? 'applied' : result.status}`;
     chip.textContent = result.ok
-      ? `Applied: ${label}`
+      ? (tier === 'handoff' ? handoffOpenedText(action, label) : `Applied: ${label}`)
       : `${label} not applied`;
     chip.title = result.message;
 
     const nodes: HTMLElement[] = [chip];
-    if (result.ok && typeof result.undo === 'function') {
+    if (tier !== 'handoff' && result.ok && typeof result.undo === 'function') {
       const undoFn = result.undo;
       const undoBtn = document.createElement('button');
       undoBtn.type = 'button';
@@ -764,13 +833,13 @@ export class ChatAnalystPanel extends Panel {
         if (undoBtn.disabled) return;
         undoBtn.disabled = true;
         void (async () => {
-          let undone = false;
+          let outcome: AnalystUndoOutcome;
           try {
-            undone = (await undoFn()) !== false;
+            outcome = await undoFn();
           } catch {
-            undone = false;
+            outcome = 'failed';
           }
-          if (undone) {
+          if (outcome === 'undone') {
             const actionType = result.actionType ?? action?.type;
             if (actionType) {
               trackAnalystControlAction(actionType, 'undone', 'user_undo', tier);
@@ -778,6 +847,12 @@ export class ChatAnalystPanel extends Panel {
             chip.className = 'chat-action-chip chat-action-chip--control chat-action-chip--undone';
             chip.textContent = `Undone: ${label}`;
             replaceChildren(row, chip);
+          } else if (outcome === 'wrong_tab') {
+            undoBtn.disabled = false;
+            undoBtn.title = 'Switch back to the tab where this was done, then Undo.';
+          } else if (outcome === 'superseded') {
+            undoBtn.textContent = 'Can\u2019t undo';
+            undoBtn.title = 'The dashboard changed after this action. Undo would discard that change.';
           } else {
             undoBtn.disabled = false;
           }
@@ -787,6 +862,9 @@ export class ChatAnalystPanel extends Panel {
     }
 
     replaceChildren(row, ...nodes);
+    if (row.parentNode) {
+      this.keepActionNodeInView(row);
+    }
   }
 
   private renderDashboardControlStatus(
@@ -800,8 +878,18 @@ export class ChatAnalystPanel extends Panel {
     this.insertActionNode(bubble, row);
   }
 
+  private cancelPendingScrollToBottom(): void {
+    if (this.scrollToBottomRaf !== null) {
+      cancelAnimationFrame(this.scrollToBottomRaf);
+      this.scrollToBottomRaf = null;
+    }
+  }
+
   private scrollToBottom(): void {
-    requestAnimationFrame(() => {
+    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+    this.cancelPendingScrollToBottom();
+    this.scrollToBottomRaf = requestAnimationFrame(() => {
+      this.scrollToBottomRaf = null;
       this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     });
   }
@@ -1087,6 +1175,7 @@ export class ChatAnalystPanel extends Panel {
   }
 
   override destroy(): void {
+    this.cancelPendingScrollToBottom();
     this.streamGuard.begin();
     this.streamAbort?.abort();
     this.streamAbort = null;

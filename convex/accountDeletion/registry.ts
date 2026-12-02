@@ -103,6 +103,7 @@ export const ACCOUNT_DELETION_REGISTRY: readonly RegistryEntry[] = [
     notes: "Contract account (customer company terms); holds no userId, so a member's deletion leaves it",
   },
   { target: "enterpriseAccountLocks", action: "skip", notes: "Per-account OCC locks; no userId" },
+  { target: "enterpriseEmaIssuers", action: "skip", notes: "Account's trusted Claude issuer URLs; no userId" },
   { target: "apiUsageRollups", action: "delete", notes: "Usage windows" },
   { target: "apiPlanLimitNotices", action: "delete", notes: "Plan-limit notices" },
   { target: "userDashboardTabs", action: "delete", notes: "Synced dashboard tabs and their delete markers (#11141)" },
@@ -204,6 +205,16 @@ export const ACCOUNT_DELETION_REGISTRY: readonly RegistryEntry[] = [
     target: "lifecycleReadoutRuns",
     action: "skip",
     notes: "One aggregate weekly ops readout row per ISO week; no userId or per-user PII (#11549)",
+  },
+  {
+    target: "readoutRuns",
+    action: "skip",
+    notes: "Aggregate experiment/acceptance readout evaluations, daily digests, and red alerts; no userId or per-user PII",
+  },
+  {
+    target: "internalMcpAuditLogs",
+    action: "skip",
+    notes: "Zero-PII audit log of owner-only internal MCP tool calls (identifiers hashed as keyed prefixes; pruned after 90d)",
   },
   {
     target: "checkoutTimeoutEvents",

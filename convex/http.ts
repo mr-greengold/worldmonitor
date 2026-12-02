@@ -1540,6 +1540,12 @@ http.route({
         if (body.quietHoursOverride !== undefined && !VALID_OVERRIDE.has(body.quietHoursOverride)) {
           return new Response(JSON.stringify({ error: "invalid quietHoursOverride" }), { status: 400, headers: { "Content-Type": "application/json" } });
         }
+        // Refused here, before the mutation: Convex reports a mutation's
+        // throw to Sentry even when this action maps it to a 400. The
+        // mutation still checks a window completed from the stored row.
+        if (body.quietHoursEnabled && body.quietHoursStart !== undefined && body.quietHoursStart === body.quietHoursEnd) {
+          return new Response(JSON.stringify({ error: "QUIET_HOURS_SAME_HOUR", message: "Quiet hours need different start and end hours." }), { status: 400, headers: { "Content-Type": "application/json" } });
+        }
         try {
           await ctx.runMutation((internal as any).alertRules.setQuietHoursForUser, {
             userId,
@@ -1555,7 +1561,7 @@ http.route({
         } catch (err: unknown) {
           const capability = alertCapabilityDenialResponse(err);
           if (capability) return capability;
-          const validation = alertRuleValidationResponse(err, ["COUNTRIES_LIMIT_EXCEEDED"]);
+          const validation = alertRuleValidationResponse(err, ["COUNTRIES_LIMIT_EXCEEDED", "QUIET_HOURS_SAME_HOUR"]);
           if (validation) return validation;
           throw err;
         }
@@ -3989,6 +3995,265 @@ http.route({
     } catch (err) {
       return investigationErrorResponse(err);
     }
+  }),
+});
+
+/**
+ * Authorizes calls to the owner-only internal MCP bridge routes using
+ * dedicated `CONVEX_INTERNAL_MCP_SECRET`, explicitly rejecting equality with
+ * `CONVEX_SERVER_SHARED_SECRET` or `RELAY_SHARED_SECRET` so a leaked general
+ * server secret can never reach admin/readout MCP routes.
+ */
+async function authorizeInternalMcp(request: Request): Promise<Response | null> {
+  const provided = /^Bearer\s+(\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
+  const deny = () =>
+    Response.json(
+      { error: "UNAUTHORIZED" },
+      { status: 401, headers: { "Cache-Control": "no-store, no-transform" } },
+    );
+  const secret = process.env.CONVEX_INTERNAL_MCP_SECRET;
+  if (!provided || !secret) return deny();
+  const serverSecret = process.env.CONVEX_SERVER_SHARED_SECRET;
+  if (serverSecret && (await timingSafeEqualStrings(secret, serverSecret))) return deny();
+  const relaySecret = process.env.RELAY_SHARED_SECRET;
+  if (relaySecret && (await timingSafeEqualStrings(secret, relaySecret))) return deny();
+  if (!(await timingSafeEqualStrings(provided, secret))) return deny();
+  return null;
+}
+
+function internalMcpJson(payload: unknown, status = 200): Response {
+  return Response.json(payload, {
+    status,
+    headers: { "Cache-Control": "no-store, no-transform" },
+  });
+}
+
+http.route({
+  path: "/api/internal-mcp-readouts",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = await authorizeInternalMcp(request);
+    if (denied) return denied;
+    const body = await parseJsonObjectBody<{
+      action?: string;
+      status?: "active" | "final" | "all";
+      cadence?: "daily" | "weekly" | "all";
+      experimentId?: string;
+      period?: string;
+      date?: string;
+      includeHtml?: boolean;
+    }>(request);
+    if (!body) return internalMcpJson({ error: "INVALID_BODY" }, 400);
+
+    if (body.action === "list_experiments") {
+      const items = await ctx.runQuery(internal.readouts.mcpQueries.listExperimentsWithLatest, {
+        ...(body.status ? { status: body.status } : {}),
+        ...(body.cadence ? { cadence: body.cadence } : {}),
+      });
+      return internalMcpJson({ ok: true, experiments: items }, 200);
+    }
+
+    if (body.action === "get_readout") {
+      if (typeof body.experimentId !== "string" || !body.experimentId) {
+        return internalMcpJson({ error: "INVALID_EXPERIMENT_ID" }, 400);
+      }
+      const res = await ctx.runQuery(internal.readouts.mcpQueries.getReadoutByPeriod, {
+        experimentId: body.experimentId,
+        ...(typeof body.period === "string" ? { period: body.period } : {}),
+      });
+      if (!res.ok) return internalMcpJson({ error: res.error }, 400);
+      return internalMcpJson(res, 200);
+    }
+
+    if (body.action === "get_digest") {
+      const res = await ctx.runQuery(internal.readouts.mcpQueries.getDigestForMcp, {
+        ...(typeof body.date === "string" ? { date: body.date } : {}),
+        ...(typeof body.includeHtml === "boolean" ? { includeHtml: body.includeHtml } : {}),
+      });
+      if (!res.ok) return internalMcpJson({ error: res.error }, 400);
+      return internalMcpJson(res, 200);
+    }
+
+    return internalMcpJson({ error: "INVALID_ACTION" }, 400);
+  }),
+});
+
+http.route({
+  path: "/api/internal-mcp-metric",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = await authorizeInternalMcp(request);
+    if (denied) return denied;
+    const body = await parseJsonObjectBody<{
+      metric?: string;
+      startDate?: string;
+      endDate?: string;
+      snapshotDate?: string;
+    }>(request);
+    if (!body || typeof body.metric !== "string") {
+      return internalMcpJson({ error: "INVALID_BODY" }, 400);
+    }
+    const res = await ctx.runAction(internal.readouts.mcpQueries.runClosedMetricQuery, {
+      metric: body.metric,
+      ...(typeof body.startDate === "string" ? { startDate: body.startDate } : {}),
+      ...(typeof body.endDate === "string" ? { endDate: body.endDate } : {}),
+      ...(typeof body.snapshotDate === "string" ? { snapshotDate: body.snapshotDate } : {}),
+    });
+    if (!res.ok) {
+      if (res.kind === "adapter_error") {
+        return internalMcpJson(res, 502);
+      }
+      return internalMcpJson({ error: res.error }, 400);
+    }
+    return internalMcpJson(res, 200);
+  }),
+});
+
+http.route({
+  path: "/api/internal-admin-entitlements",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = await authorizeInternalMcp(request);
+    if (denied) return denied;
+    const body = await parseJsonObjectBody<{ userId?: string; email?: string }>(request);
+    if (!body) return internalMcpJson({ error: "INVALID_BODY" }, 400);
+    const res = await ctx.runQuery(internal.admin.mcpReads.getAdminEntitlementsSummary, {
+      ...(typeof body.userId === "string" ? { userId: body.userId } : {}),
+      ...(typeof body.email === "string" ? { email: body.email } : {}),
+    });
+    if (!res.ok) return internalMcpJson({ error: res.error }, 400);
+    return internalMcpJson(res, 200);
+  }),
+});
+
+http.route({
+  path: "/api/internal-mcp-audit",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const denied = await authorizeInternalMcp(request);
+    if (denied) return denied;
+    const body = await parseJsonObjectBody<{
+      calledAt?: number;
+      tool?: string;
+      outcome?: "ok" | "invalid_args" | "error" | "rate_limited";
+      durationMs?: number;
+      requestId?: string;
+      safeArgs?: Record<string, string>;
+      errorCode?: string;
+    }>(request);
+    if (
+      !body ||
+      typeof body.calledAt !== "number" ||
+      typeof body.tool !== "string" ||
+      typeof body.requestId !== "string" ||
+      typeof body.durationMs !== "number" ||
+      (body.outcome !== "ok" &&
+        body.outcome !== "invalid_args" &&
+        body.outcome !== "error" &&
+        body.outcome !== "rate_limited")
+    ) {
+      return internalMcpJson({ error: "INVALID_BODY" }, 400);
+    }
+    const id = await ctx.runMutation(internal.admin.mcpReads.appendMcpAuditLog, {
+      calledAt: body.calledAt,
+      tool: body.tool,
+      outcome: body.outcome,
+      durationMs: body.durationMs,
+      requestId: body.requestId,
+      ...(body.safeArgs && typeof body.safeArgs === "object" ? { safeArgs: body.safeArgs } : {}),
+      ...(typeof body.errorCode === "string" ? { errorCode: body.errorCode } : {}),
+    });
+    return internalMcpJson({ ok: true, id: String(id) }, 200);
+  }),
+});
+
+// Enterprise Managed Auth (convex/enterpriseSeats.ts). Edge-only, shared
+// secret. Bodies are bounded strings; every refusal is a 200 with a reason so
+// the edge alone maps it to an OAuth error, and only a thrown failure is a 5xx.
+function emaString(value: unknown, max = 2048): string | undefined {
+  return typeof value === "string" && value.length > 0 && value.length <= max ? value : undefined;
+}
+
+http.route({
+  path: "/api/internal-ema-resolve",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await requireConvexSharedSecret(request))) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+    }
+    const body = await parseJsonObjectBody<Record<string, unknown>>(request);
+    const issuer = emaString(body?.issuer);
+    if (!body || !issuer || (body.audTenant !== undefined && !emaString(body.audTenant, 256))) {
+      return Response.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    }
+    const result = await ctx.runQuery(internal.enterpriseSeats.resolveEmaWorkspace, {
+      issuer,
+      audTenant: emaString(body.audTenant, 256),
+    });
+    return Response.json({ accountId: result?.accountId ?? null });
+  }),
+});
+
+http.route({
+  path: "/api/internal-ema-exchange",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await requireConvexSharedSecret(request))) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+    }
+    const body = await parseJsonObjectBody<Record<string, unknown>>(request);
+    const issuer = emaString(body?.issuer);
+    const email = emaString(body?.email, 320);
+    const clientId = emaString(body?.clientId);
+    if (!body || !issuer || !email || !clientId
+      || (body.audTenant !== undefined && !emaString(body.audTenant, 256))
+      || (body.name !== undefined && !emaString(body.name, 200))) {
+      return Response.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    }
+    const result = await ctx.runAction(internal.enterpriseSeats.exchangeEmaAssertion, {
+      issuer,
+      audTenant: emaString(body.audTenant, 256),
+      email,
+      clientId,
+      name: emaString(body.name, 200),
+    });
+    return Response.json(result);
+  }),
+});
+
+http.route({
+  path: "/api/internal-ema-setup-context",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await requireConvexSharedSecret(request))) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+    }
+    const body = await parseJsonObjectBody<Record<string, unknown>>(request);
+    const userId = emaString(body?.userId, 256);
+    if (!userId) return Response.json({ error: "MISSING_USER_ID" }, { status: 400 });
+    const context = await ctx.runQuery(internal.enterpriseSeats.emaSetupContext, { userId });
+    return Response.json({ context });
+  }),
+});
+
+http.route({
+  path: "/api/internal-ema-apply-setup",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    if (!(await requireConvexSharedSecret(request))) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+    }
+    const body = await parseJsonObjectBody<Record<string, unknown>>(request);
+    const userId = emaString(body?.userId, 256);
+    const accountIdRaw = emaString(body?.accountId, 256);
+    const issuer = emaString(body?.issuer);
+    if (!userId || !accountIdRaw || !issuer) {
+      return Response.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    }
+    const accountId = await ctx.runQuery(internal.enterpriseSeats.normalizeEmaAccountId, { accountId: accountIdRaw });
+    if (!accountId) return Response.json({ ok: false, error: "access_denied" });
+    const result = await ctx.runMutation(internal.enterpriseSeats.applyEmaSetup, { userId, accountId, issuer });
+    return Response.json(result);
   }),
 });
 
