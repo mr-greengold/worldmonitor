@@ -172,7 +172,7 @@ import {
   setGeoAlertGetter,
 } from '@/services/hotspot-escalation';
 import { getCachedCountryScoreValue } from '@/services/cached-risk-scores';
-import { getAlertsNearLocation } from '@/services/geo-convergence';
+import { getLoadedAlertsNearLocation } from '@/services/geo-convergence-lazy';
 import type { PositiveGeoEvent } from '@/services/positive-events-geo';
 import type { KindnessPoint } from '@/services/kindness-data';
 import type { HappinessData } from '@/services/happiness-data';
@@ -6151,6 +6151,7 @@ export class DeckGLMap {
       'apt-groups-layer': 'apt',
       'minerals-layer': 'mineral',
       'ais-disruptions-layer': 'ais',
+      'hormuz-bypass-layer': 'hormuzBypass',
       'gps-jamming-layer': 'gpsJamming',
       'cable-advisories-layer': 'cable-advisory',
       'repair-ships-layer': 'repair-ship',
@@ -6181,6 +6182,14 @@ export class DeckGLMap {
         .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
         .slice(0, 5);
       data = { ...data, relatedEvents: related };
+    }
+
+    if (popupType === 'hormuzBypass') {
+      data = {
+        ...data,
+        lastPoll: this.hormuzBypassLastPoll,
+        stale: this.hormuzBypassStale,
+      };
     }
 
     // Get click coordinates relative to container
@@ -8783,7 +8792,7 @@ export class DeckGLMap {
 
   public initEscalationGetters(): void {
     setCIIGetter(getCachedCountryScoreValue);
-    setGeoAlertGetter(getAlertsNearLocation);
+    setGeoAlertGetter(getLoadedAlertsNearLocation);
   }
 
   private layerWarningShown = false;

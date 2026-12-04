@@ -1261,6 +1261,12 @@
         },
         {
           "path": "scripts/seed-research.mjs"
+        },
+        {
+          "path": "scripts/sentry-autofix/report.mjs"
+        },
+        {
+          "path": "scripts/sentry-autofix/select.mjs"
         }
       ]
     },
@@ -7241,6 +7247,9 @@
         },
         {
           "path": "scripts/seed-ukmto-incidents.mjs"
+        },
+        {
+          "path": "src/components/map-popup-hormuz.ts"
         }
       ]
     },
@@ -9953,6 +9962,20 @@
       "license": "Excluded: live-video playback transport; channel/provider terms apply separately",
       "attribution": "Excluded from the external-provider count: presentation-only HLS stream, not an ingested dataset.",
       "status": "excluded"
+    },
+    {
+      "host": "news.cn",
+      "provider": "news.cn",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit news.cn and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
+        }
+      ]
     },
     {
       "host": "news.crunchbase.com",
@@ -15261,6 +15284,9 @@
       "references": [
         {
           "path": "scripts/audit-sentry-resolve-pins.mjs"
+        },
+        {
+          "path": "scripts/sentry-autofix/select.mjs"
         },
         {
           "path": "scripts/sync-sentry-convex-probe-filters.mjs"
@@ -23517,15 +23543,10 @@
       "host": "xinhuanet.com",
       "provider": "xinhuanet.com",
       "kind": "feed",
-      "observed": true,
+      "observed": false,
       "license": "Provider terms for this feed publisher; verify before redistribution",
       "attribution": "Credit xinhuanet.com and link to the original feed publisher.",
-      "status": "terms-review",
-      "references": [
-        {
-          "path": "scripts/shared/news-catalog.json"
-        }
-      ]
+      "status": "excluded"
     },
     {
       "host": "yandex.com",

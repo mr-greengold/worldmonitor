@@ -1259,6 +1259,10 @@ export default defineSchema({
     country: v.optional(v.string()), // ISO 3166-1 alpha-2; CLIENT-REPORTED — see warning above
     firstSeenAt: v.number(),
     lastSeenAt: v.number(),
+    // When `email` was last written from the Clerk identity. Unlike
+    // lastSeenAt, settings writes never move it, so it dates the address
+    // (#6335 freshness rule). Absent on rows written before it existed.
+    emailSeenAt: v.optional(v.number()),
     // Terms-of-service assent (#6976). Written at the two moments the user is
     // actually shown the documents: account creation, and checkout start (the
     // assent line sits immediately above every CTA). Both write the version
@@ -1677,7 +1681,10 @@ export default defineSchema({
     // recent rows (within the staleness window), so it queries this index with a
     // range on occurredAt instead of collecting the user's whole (unbounded,
     // rawPayload-carrying) payment history — keeps the guard fail-open.
-    .index("by_userId_occurredAt", ["userId", "occurredAt"]),
+    .index("by_userId_occurredAt", ["userId", "occurredAt"])
+    // Pass coverage (passCandidatesAt) reads only a user's pass charges, never
+    // their whole payment history.
+    .index("by_userId_planKey", ["userId", "planKey"]),
 
   paymentReconciliationAttempts: defineTable({
     dodoPaymentId: v.string(),
