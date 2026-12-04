@@ -11,6 +11,7 @@ import type { ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { PRODUCT_CATALOG } from "../config/productCatalog";
 import { buildCancellationConfirmEmail } from "./cancellationEmailCopy";
+import { findEmailSuppression, isSuppressionReasonBlocked } from "../emailSuppressions";
 import { signDunningPortalToken } from "../lib/identitySigning";
 import { buildUnsubscribeUrl, listUnsubscribeHeaders } from "../lib/emailUnsubscribe";
 import { ResendSendError, sendResendEmail, type EmailPurpose } from "../lib/resendEmail";
@@ -74,7 +75,13 @@ async function sendEmail(
   to: string,
   subject: string,
   html: string,
-  options: { replyTo: string | null; purpose?: EmailPurpose; from?: string; headers?: Record<string, string> },
+  options: {
+    replyTo: string | null;
+    purpose?: EmailPurpose;
+    from?: string;
+    headers?: Record<string, string>;
+    idempotencyKey?: string;
+  },
 ): Promise<boolean> {
   try {
     const result = await sendResendEmail(ctx, {
@@ -86,6 +93,7 @@ async function sendEmail(
       replyTo: options.replyTo,
       purpose: options.purpose ?? "transactional",
       headers: options.headers,
+      ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
     });
     return result.sent;
   } catch (err) {
@@ -902,6 +910,117 @@ export const sendPlanUpgradeAdminEmail = internalAction({
   },
 });
 
+const sendDisputeAdminAlertArgs = {
+  eventType: v.union(
+    v.literal("dispute.opened"),
+    v.literal("dispute.won"),
+    v.literal("dispute.lost"),
+    v.literal("dispute.closed"),
+  ),
+  userId: v.string(),
+  disputeId: v.optional(v.string()),
+  paymentId: v.string(),
+  subscriptionId: v.optional(v.string()),
+  planKey: v.optional(v.string()),
+  amount: v.number(),
+  currency: v.string(),
+  reason: v.optional(v.string()),
+  customerName: v.optional(v.string()),
+  customerEmail: v.optional(v.string()),
+  attempt: v.optional(v.number()),
+};
+type DisputeAlertArgs = ObjectType<typeof sendDisputeAdminAlertArgs>;
+
+// Delays before retries 2..5 of a failed dispute alert. The webhook has
+// already committed, so these retries are the only path to the inbox. The
+// total (~2.6h) stays inside Resend's 24h idempotency window, so an attempt
+// that timed out after Resend accepted it cannot produce a second email.
+const DISPUTE_ALERT_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
+
+const DISPUTE_OUTCOME: Record<DisputeAlertArgs["eventType"], string> = {
+  "dispute.opened": "opened",
+  "dispute.won": "won",
+  "dispute.lost": "lost",
+  "dispute.closed": "closed",
+};
+
+export function disputeAlertSubject(args: DisputeAlertArgs): string {
+  const who = args.customerName || args.customerEmail || args.userId;
+  const reason = args.reason ? ` (${args.reason})` : "";
+  return `[WM] Chargeback ${DISPUTE_OUTCOME[args.eventType]}: ${formatMoney(args.amount, args.currency)}, ${who}${reason}`;
+}
+
+export function adminDisputeAlertHtml(args: DisputeAlertArgs): string {
+  const rows = [
+    adminRow("Status", DISPUTE_OUTCOME[args.eventType]),
+    adminRow("Amount", formatMoney(args.amount, args.currency)),
+    adminRow("Reason", args.reason || "not given"),
+  ];
+  if (args.customerName) rows.push(adminRow("Customer", args.customerName));
+  if (args.customerEmail) rows.push(adminRow("Email", args.customerEmail));
+  if (args.planKey) rows.push(adminRow("Plan", PLAN_DISPLAY[args.planKey] ?? args.planKey));
+  if (args.disputeId) rows.push(adminRow("Dispute", args.disputeId));
+  rows.push(adminRow("Payment", args.paymentId));
+  if (args.subscriptionId) rows.push(adminRow("Subscription", args.subscriptionId));
+  rows.push(adminRow("User ID", args.userId));
+  const action = args.eventType === "dispute.opened"
+    ? `<p style="color: #e0e0e0; font-size: 13px;">Respond in the Dodo dashboard (Disputes) before the deadline shown on the dispute.</p>`
+    : "";
+  return `<div style="font-family: monospace; padding: 20px; background: #0a0a0a; color: #e0e0e0;">
+        <p style="color: #f87171; font-size: 16px; font-weight: bold;">Chargeback ${DISPUTE_OUTCOME[args.eventType]}</p>
+        ${action}
+        <table style="font-size: 14px; line-height: 1.8;">
+          ${rows.join("\n          ")}
+        </table>
+      </div>`;
+}
+
+/**
+ * Admin-only alert for every dispute event. A chargeback carries a response
+ * deadline, so it must reach the inbox, not only the paymentEvents table.
+ * Not gated on account deletion: a deleted account can still dispute, and the
+ * customer block is retained billing evidence (see redactBillingPayload).
+ */
+export const sendDisputeAdminAlert = internalAction({
+  args: sendDisputeAdminAlertArgs,
+  handler: async (ctx, args) => {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      console.error("[subscriptionEmails] RESEND_API_KEY not set — dispute alert not sent");
+      return;
+    }
+    const attempt = args.attempt ?? 1;
+    let sent: boolean;
+    try {
+      sent = await sendEmail(
+        ctx,
+        apiKey,
+        ADMIN_EMAIL,
+        disputeAlertSubject(args),
+        adminDisputeAlertHtml(args),
+        {
+          replyTo: null,
+          idempotencyKey: `dispute-alert/${args.disputeId ?? args.paymentId}/${args.eventType}`,
+        },
+      );
+    } catch (err) {
+      const delay = DISPUTE_ALERT_RETRY_MS[attempt - 1];
+      if (delay === undefined) {
+        console.error(
+          `[subscriptionEmails] dispute alert for ${args.disputeId ?? args.paymentId} (${args.eventType}) failed after ${attempt} attempts`,
+        );
+        throw err;
+      }
+      await ctx.scheduler.runAfter(delay, internal.payments.subscriptionEmails.sendDisputeAdminAlert, {
+        ...args,
+        attempt: attempt + 1,
+      });
+      return;
+    }
+    if (!sent) console.warn(`[subscriptionEmails] dispute alert skipped: ${ADMIN_EMAIL} is suppressed`);
+  },
+});
+
 /**
  * Confirm a subscription.active transition that restored a previously
  * non-active subscription. This is deliberately a customer-only transactional
@@ -1066,6 +1185,17 @@ export const getDunningContext = internalQuery({
     if (!sub || await billingDeletionForUser(ctx, sub.userId)) return null;
 
     const email = await resolveBillingRecipient(ctx, sub);
+    const billingSuppression = email ? await findEmailSuppression(ctx, email) : null;
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_userId", (q) => q.eq("userId", sub.userId))
+      .first();
+    const rawLoginEmail = (user?.normalizedEmail ?? user?.email ?? "").trim();
+    const loginEmail = rawLoginEmail.includes("@") ? rawLoginEmail : null;
+    const loginSuppression =
+      loginEmail && loginEmail.toLowerCase() !== email.toLowerCase()
+        ? await findEmailSuppression(ctx, loginEmail)
+        : billingSuppression;
 
     const now = Date.now();
     const siblingSubs = await ctx.db
@@ -1102,6 +1232,9 @@ export const getDunningContext = internalQuery({
       // a failed renewal inside its access grace (see accessEndAt).
       accessEndsAt: accessEndAt(sub),
       email,
+      loginEmail,
+      billingEmailSuppressionReason: billingSuppression?.reason ?? null,
+      loginEmailSuppressionReason: loginSuppression?.reason ?? null,
       hasLiveSub,
       entitlementCoveredUntil,
     };
@@ -1215,14 +1348,18 @@ export function buildDunningEmail(
   accessUntil?: number,
   paidUntil?: number,
   unsubscribeUrl?: string | null,
+  bouncedBillingEmail?: string,
 ): { subject: string; html: string } {
   const stillCovered = typeof accessUntil === "number" && accessUntil > Date.now();
   // Access can outlive the paid period (a comp grant), so the "ends with your
   // paid period" wording is only true while the paid period itself covers.
   const paidCovered = paidUntil === undefined ? stillCovered : paidUntil > Date.now();
+  const bounceNoteHtml = bouncedBillingEmail
+    ? `<p style="font-size: 13px; color: #999; margin: 12px 0 0; line-height: 1.5;">Sent to your sign-in email because billing messages to <strong style="color: #fff;">${escapeHtml(bouncedBillingEmail)}</strong> bounced — update your billing email in World Monitor Settings so future receipts and payment notices reach you.</p>`
+    : "";
   switch (step) {
     case "cancellation_confirm":
-      return buildCancellationConfirmEmail(planName, ctaUrl, accessUntil);
+      return buildCancellationConfirmEmail(planName, ctaUrl, accessUntil, bouncedBillingEmail);
     case "dunning_day0": {
       return {
         subject: stillCovered
@@ -1230,9 +1367,9 @@ export function buildDunningEmail(
           : `Your World Monitor payment failed — update your card to restore access`,
         html: dunningEmailShell(
           "Your latest payment didn't go through.",
-          stillCovered
+          (stillCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} subscription is paused because the last charge failed — usually an expired card or a bank decline. Your access continues until ${formatAccessEndDate(accessUntil!)}: update your payment method before then and the subscription resumes automatically. No new checkout needed.</p>`
-            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} subscription is paused because the last charge failed — usually an expired card or a bank decline. Paid access has already ended. Update your payment method to restore briefs, alerts and Pro panels. No new checkout needed.</p>`,
+            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} subscription is paused because the last charge failed — usually an expired card or a bank decline. Paid access has already ended. Update your payment method to restore briefs, alerts and Pro panels. No new checkout needed.</p>`) + bounceNoteHtml,
           "Update payment method",
           ctaUrl,
           "You're receiving this because a payment on your World Monitor subscription failed.",
@@ -1250,11 +1387,11 @@ export function buildDunningEmail(
           : `Reminder: update your payment method to restore ${planName}`,
         html: dunningEmailShell(
           step === "dunning_day18" ? "Still paused — the fix takes 2 minutes." : "Still paused — 2 minutes to fix.",
-          stillCovered && paidCovered
+          (stillCovered && paidCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Once your paid period ends, briefs, alerts and your Pro panels stop. Updating your card takes about two minutes and restores everything instantly.</p>`
             : stillCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing. Your access continues for now; once it ends, briefs, alerts and your Pro panels stop. Updating your card takes about two minutes and keeps everything running.</p>`
-            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing, so briefs, alerts and your Pro panels are off. Updating your card takes about two minutes and restores everything instantly.</p>`,
+            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">Your ${planName} payment is still failing, so briefs, alerts and your Pro panels are off. Updating your card takes about two minutes and restores everything instantly.</p>`) + bounceNoteHtml,
           "Update payment method",
           ctaUrl,
           "You're receiving this because a payment on your World Monitor subscription failed.",
@@ -1267,11 +1404,11 @@ export function buildDunningEmail(
         subject: `Final notice: your World Monitor ${planName} subscription is paused`,
         html: dunningEmailShell(
           "Last reminder from us.",
-          stillCovered && paidCovered
+          (stillCovered && paidCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Update your payment method to keep your briefs, alerts and dashboards; otherwise access ends with your paid period.</p>`
             : stillCovered
             ? `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Your access continues for now; update your payment method to keep your briefs, alerts and dashboards after it ends.</p>`
-            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Update your payment method to restore your briefs, alerts and dashboards.</p>`,
+            : `<p style="font-size: 14px; color: #999; margin: 0; line-height: 1.5;">This is the last email about this — your ${planName} subscription has been paused ${pausedFor} over a failed payment. Update your payment method to restore your briefs, alerts and dashboards.</p>`) + bounceNoteHtml,
           "Update payment method",
           ctaUrl,
           "This is the final payment reminder for this billing episode — we won't email about it again.",
@@ -1403,6 +1540,9 @@ type DunningContext = {
   currentPeriodEnd: number;
   accessEndsAt: number;
   email: string;
+  loginEmail: string | null;
+  billingEmailSuppressionReason: "bounce" | "complaint" | "manual" | "unsubscribe" | null;
+  loginEmailSuppressionReason: "bounce" | "complaint" | "manual" | "unsubscribe" | null;
   hasLiveSub: boolean;
   entitlementCoveredUntil: number;
 };
@@ -1515,8 +1655,12 @@ export const sendDunningEmail = internalAction({
       return { sent: false, reason: "no_api_key" as const };
     }
 
+    const isWinback = args.step === "winback_day30";
+    const purpose: EmailPurpose = isWinback ? "marketing" : "transactional";
+
     const resolveSend = async (): Promise<
-      { ok: true; sub: DunningContext } | { ok: false; reason: DunningSkipReason }
+      | { ok: true; sub: DunningContext; recipientEmail: string; bouncedBillingEmail?: string }
+      | { ok: false; reason: DunningSkipReason }
     > => {
       const sub = await ctx.runQuery(
         internal.payments.subscriptionEmails.getDunningContext,
@@ -1530,21 +1674,44 @@ export const sendDunningEmail = internalAction({
         Date.now(),
       );
       if (!eligibility.ok) return eligibility;
-      if (!sub.email) {
-        console.warn(`[dunning] no resolvable email for ${args.dodoSubscriptionId} — skipping ${args.step}`);
-        return { ok: false, reason: "no_email" };
+
+      let recipientEmail = sub.email;
+      let bouncedBillingEmail: string | undefined;
+
+      if (!recipientEmail) {
+        if (!isWinback && sub.loginEmail) {
+          if (isSuppressionReasonBlocked(sub.loginEmailSuppressionReason, "transactional")) {
+            return { ok: false, reason: "suppressed" };
+          }
+          recipientEmail = sub.loginEmail;
+        } else {
+          console.warn(`[dunning] no resolvable email for ${args.dodoSubscriptionId} — skipping ${args.step}`);
+          return { ok: false, reason: "no_email" };
+        }
+      } else if (isSuppressionReasonBlocked(sub.billingEmailSuppressionReason, purpose)) {
+        // A typo'd or dead checkout email hard-bounces and gets suppressed
+        // both at Dodo and in Resend, leaving the subscriber with zero
+        // failed-payment notices. Fall back to their verified Clerk sign-in
+        // email when the billing address was suppressed specifically for a
+        // bounce — never bypass a spam complaint, manual block, or marketing
+        // opt-out.
+        const canFallbackToLogin =
+          !isWinback &&
+          sub.billingEmailSuppressionReason === "bounce" &&
+          sub.loginEmail !== null &&
+          sub.loginEmail.toLowerCase() !== recipientEmail.toLowerCase() &&
+          !isSuppressionReasonBlocked(sub.loginEmailSuppressionReason, "transactional");
+        if (!canFallbackToLogin) return { ok: false, reason: "suppressed" };
+        bouncedBillingEmail = recipientEmail;
+        recipientEmail = sub.loginEmail!;
       }
-      const suppressed = await ctx.runQuery(internal.emailSuppressions.isEmailSuppressed, {
-        email: sub.email,
-        purpose: args.step === "winback_day30" ? "marketing" : "transactional",
-      });
-      if (suppressed) return { ok: false, reason: "suppressed" };
+
       const alreadySent = await ctx.runQuery(
         internal.payments.subscriptionEmails.wasDunningStepSent,
         args,
       );
       if (alreadySent) return { ok: false, reason: "already_sent" };
-      return { ok: true, sub };
+      return { ok: true, sub, recipientEmail, bouncedBillingEmail };
     };
 
     const first = await resolveSend();
@@ -1555,8 +1722,8 @@ export const sendDunningEmail = internalAction({
 
     // Direct Dodo session links expire in ~24h, which is shorter than the
     // day-3 / day-7 reminders.
-    let ctaUrl = args.step === "winback_day30" ? PRICING_URL : DASHBOARD_URL;
-    if (args.step !== "winback_day30" && args.step !== "cancellation_confirm") {
+    let ctaUrl = isWinback ? PRICING_URL : DASHBOARD_URL;
+    if (!isWinback && args.step !== "cancellation_confirm") {
       try {
         const token = await signDunningPortalToken(first.sub.userId, Date.now());
         ctaUrl = `${APP_ORIGIN}${DUNNING_PORTAL_PATH}?t=${encodeURIComponent(token)}`;
@@ -1590,7 +1757,6 @@ export const sendDunningEmail = internalAction({
     const planName = PLAN_DISPLAY[fresh.sub.planKey] ?? fresh.sub.planKey;
     // Winback is marketing: one-click unsubscribe (RFC 8058) + footer link,
     // sent from news@. Null when EMAIL_UNSUBSCRIBE_SECRET is unset.
-    const isWinback = args.step === "winback_day30";
     const unsubscribeUrl = isWinback
       ? await buildUnsubscribeUrl(fresh.sub.userId, "marketing")
       : undefined;
@@ -1603,10 +1769,11 @@ export const sendDunningEmail = internalAction({
         : Math.max(fresh.sub.accessEndsAt, fresh.sub.entitlementCoveredUntil),
       fresh.sub.accessEndsAt,
       unsubscribeUrl,
+      fresh.bouncedBillingEmail,
     );
-    const sent = await sendEmail(ctx, apiKey, fresh.sub.email, subject, html, {
+    const sent = await sendEmail(ctx, apiKey, fresh.recipientEmail, subject, html, {
       replyTo: ADMIN_EMAIL,
-      purpose: isWinback ? "marketing" : "transactional",
+      purpose,
       ...(isWinback ? { from: MARKETING_FROM, headers: listUnsubscribeHeaders(unsubscribeUrl) } : {}),
     });
     if (!sent) {
@@ -1625,9 +1792,13 @@ export const sendDunningEmail = internalAction({
     // trade it for silently never sending on a crash, which is worse.
     await ctx.runMutation(internal.payments.subscriptionEmails.recordDunningStepSent, {
       ...args,
-      email: fresh.sub.email,
+      email: fresh.recipientEmail,
     });
-    console.log(`[dunning] sent ${args.step} for ${args.dodoSubscriptionId}`);
+    console.log(
+      fresh.bouncedBillingEmail
+        ? `[dunning] sent ${args.step} for ${args.dodoSubscriptionId} (login-email fallback after billing bounce)`
+        : `[dunning] sent ${args.step} for ${args.dodoSubscriptionId}`,
+    );
     return { sent: true as const };
   },
 });
