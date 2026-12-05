@@ -142,6 +142,26 @@ describe('Organization JSON-LD NAP alignment', () => {
     ]) {
       assert.ok(org.sameAs.includes(edge), `Organization sameAs must include ${edge}`);
     }
+    // Claimed review-platform profiles: the Organization node and the brand
+    // page must name the same URLs.
+    const brand = read('public/world-monitor.md');
+    for (const review of [
+      'https://www.trustpilot.com/review/worldmonitor.app',
+      'https://www.g2.com/products/world-monitor/reviews',
+      'https://www.capterra.com/p/10304558/World-Monitor/',
+      'https://alternativeto.net/software/worldmonitor/about/',
+    ]) {
+      assert.ok(org.sameAs.includes(review), `Organization sameAs must include ${review}`);
+      assert.ok(brand.includes(review), `world-monitor.md must list ${review}`);
+    }
+    // The owned YouTube channel is @WorldMonitorai. UCqMywHwOgtoP2y0kNPesyNQ
+    // is an unrelated channel that was listed by mistake.
+    const youtube = 'https://www.youtube.com/channel/UCFkcVZUxkVkUOVl2gGmV11g';
+    assert.ok(org.sameAs.includes(youtube), 'Organization sameAs must name the owned YouTube channel');
+    for (const file of ['pro-test/welcome.html', 'public/world-monitor.md', 'public/llms.txt']) {
+      assert.ok(read(file).includes(youtube), `${file} must link the owned YouTube channel`);
+      assert.ok(!read(file).includes('UCqMywHwOgtoP2y0kNPesyNQ'), `${file} must not link the unrelated YouTube channel`);
+    }
     assert.doesNotMatch(
       read('pro-test/welcome.html'),
       /pypi\.org\/project\/worldmonitor\//,
