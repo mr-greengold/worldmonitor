@@ -13,14 +13,11 @@ import { getSignalAggregator, type SignalAggregator } from '@/app/lazy-services'
 import { CANADA_ROAD_FRESHNESS_IDS } from '@/services/canada-roads-freshness';
 import { getMilitaryFlightsModule, isFlightRuntimeStoppedError } from '@/services/military-flights-lazy';
 import { getMilitaryVesselsModule, isVesselRuntimeStoppedError } from '@/services/military-vessels-lazy';
-import type { ClusteredEvent, Feed, NewsItem, MapLayers, MilitaryFlight } from '@/types';
+import type { ClusteredEvent, NewsItem, MapLayers, MilitaryFlight } from '@/types';
 import type { MarketData, InternetOutage } from '@/types';
 import type { TimeRange } from '@/components/MapContainer';
 import { TIME_RANGE_MS } from '@/utils/time-range';
 import {
-  FEEDS,
-  CANONICAL_FEEDS,
-  INTEL_SOURCES,
   SECTORS,
   COMMODITIES,
   MARKET_SYMBOLS,
@@ -30,6 +27,12 @@ import {
   isPanelInVariantDefaults,
   digestEditionsFor,
 } from '@/config';
+import {
+  FEEDS_META as FEEDS,
+  CANONICAL_FEEDS_META as CANONICAL_FEEDS,
+  INTEL_SOURCES_META as INTEL_SOURCES,
+  type FeedMeta,
+} from '@/config/feeds-meta';
 import { resolveNewsCategories, enabledNewsCategoryKeys, type ResolvedCategory } from '@/config/feed-resolution';
 import { variantShipsOrUserEnabled } from './panel-data-gate';
 import { mergeSourceFairNewsItems } from '@/app/news-source-merge';
@@ -47,7 +50,6 @@ import {
   retainRicherScopedDigest,
   type ScopedDigest,
 } from '@/app/news-digest-acceptance';
-import { INTEL_HOTSPOTS, CONFLICT_ZONES } from '@/config/geo';
 import { tokenizeForMatch, matchKeyword } from '@/utils/keyword-match';
 import { withTimeout } from '@/utils/with-timeout';
 import { updateBaseline, calculateDeviation } from '@/services/storage';
@@ -412,6 +414,9 @@ export class DataLoaderManager implements AppModule {
 
   private boundMarketWatchlistHandler: (() => void) | null = null;
   private satellitePropagationCleanup: (() => void) | null = null;
+  private satelliteLoadGeneration = 0;
+  private activeSatelliteLoadGeneration: number | null = null;
+  private satelliteReloadPending = false;
   private dailyBriefGeneration = 0;
   private _stockAnalysisGeneration = 0;
   private readonly marketLoadGuard = new LatestRequestGuard();
@@ -745,7 +750,7 @@ export class DataLoaderManager implements AppModule {
     category: string,
     editions: readonly string[],
     delivered: readonly NewsItem[],
-    feeds: readonly Feed[],
+    feeds: readonly Pick<FeedMeta, 'name' | 'digestLang'>[],
   ): Promise<NewsItem[]> {
     // A source the language's digest skips still has a cached row; reading it
     // would show this panel items it never had.
@@ -1260,7 +1265,7 @@ export class DataLoaderManager implements AppModule {
 
     // Happy variant only loads news data -- skip all geopolitical/financial/military data
     if (SITE_VARIANT !== 'happy') {
-      if (shouldLoadAny(['markets', 'heatmap', 'commodities', 'crypto', 'energy-complex', 'crypto-heatmap', 'defi-tokens', 'ai-tokens', 'other-tokens'])) {
+      if (shouldLoadAny(['markets', 'heatmap', 'commodities', 'crypto', 'energy-complex', 'crypto-heatmap', 'defi-tokens', 'ai-tokens', 'other-tokens', 'economic-correlation'])) {
         tasks.push({ name: 'markets', task: () => runGuarded('markets', () => this.loadMarkets()) });
       }
       if (hasPremiumAccess() && shouldLoad('stock-analysis')) {
@@ -1423,7 +1428,15 @@ export class DataLoaderManager implements AppModule {
     if (SITE_VARIANT !== 'happy' && CYBER_LAYER_ENABLED && this.ctx.mapLayers.cyberThreats) tasks.push({ name: 'cyberThreats', task: () => runGuarded('cyberThreats', () => this.loadCyberThreats()) });
     if (IRAN_ATTACKS_ENABLED && SITE_VARIANT !== 'happy' && !isDesktopRuntime() && (this.ctx.mapLayers.iranAttacks || shouldLoadAny(['cii', 'strategic-risk', 'strategic-posture']))) tasks.push({ name: 'iranAttacks', task: () => runGuarded('iranAttacks', () => this.loadIranEvents()) });
     if (SITE_VARIANT !== 'happy' && (this.ctx.mapLayers.techEvents || SITE_VARIANT === 'tech')) tasks.push({ name: 'techEvents', task: () => runGuarded('techEvents', () => this.loadTechEvents()) });
-    if (SITE_VARIANT !== 'happy' && this.ctx.mapLayers.satellites && this.ctx.map?.isGlobeMode?.()) tasks.push({ name: 'satellites', task: () => runGuarded('satellites', () => this.loadSatellites()) });
+    if (SITE_VARIANT !== 'happy' && this.ctx.mapLayers.satellites && this.ctx.map?.isGlobeMode?.()) {
+      tasks.push({
+        name: 'satellites',
+        task: async () => {
+          await runGuarded('satellites', () => this.loadSatellites());
+          await this.drainPendingSatelliteReload();
+        },
+      });
+    }
     if (SITE_VARIANT !== 'happy' && this.ctx.mapLayers.webcams) tasks.push({ name: 'webcams', task: () => runGuarded('webcams', () => this.loadWebcams()) });
     if (SITE_VARIANT !== 'happy' && (shouldLoad('sanctions-pressure') || this.ctx.mapLayers.sanctions)) {
       tasks.push({ name: 'sanctions', task: () => runGuarded('sanctions', () => this.loadSanctionsPressure()) });
@@ -1497,7 +1510,21 @@ export class DataLoaderManager implements AppModule {
   }
 
   async loadDataForLayer(layer: keyof MapLayers): Promise<void> {
-    if (this.ctx.isDestroyed || this.ctx.inFlight.has(layer)) return;
+    if (this.ctx.isDestroyed) return;
+    if (this.ctx.inFlight.has(layer)) {
+      // If satellites was disabled mid-load and re-enabled before the canceled
+      // request released its in-flight lock, queue a replacement load instead
+      // of silently dropping the re-enable.
+      if (
+        layer === 'satellites'
+        && this.activeSatelliteLoadGeneration !== null
+        && this.activeSatelliteLoadGeneration !== this.satelliteLoadGeneration
+      ) {
+        this.satelliteReloadPending = true;
+      }
+      return;
+    }
+    if (layer === 'satellites') this.satelliteReloadPending = false;
     this.ctx.inFlight.add(layer);
     this.ctx.map?.setLayerLoading(layer, true);
     try {
@@ -1530,7 +1557,7 @@ export class DataLoaderManager implements AppModule {
           await this.loadCyberThreats();
           break;
         case 'ais':
-          await Promise.all([this.loadAisSignals(), this.loadUkmtoIncidents()]);
+          await Promise.allSettled([this.loadAisSignals(), this.loadUkmtoIncidents()]);
           break;
         case 'cables':
           await Promise.all([this.loadCableActivity(), this.loadCableHealth()]);
@@ -1560,7 +1587,9 @@ export class DataLoaderManager implements AppModule {
           break;
         case 'satellites': {
           await this.loadSatellites();
-          this.loadImageryFootprints();
+          if (!this.ctx.isDestroyed && this.ctx.mapLayers?.satellites !== false && !this.satelliteReloadPending) {
+            this.loadImageryFootprints();
+          }
           break;
         }
         case 'webcams':
@@ -1591,49 +1620,94 @@ export class DataLoaderManager implements AppModule {
           await this.loadReservoirLevels();
           break;
       }
+    } catch (error) {
+      console.error(`[App] Failed to load layer "${layer}":`, error);
     } finally {
       this.ctx.inFlight.delete(layer);
       this.ctx.map?.setLayerLoading(layer, false);
     }
+    if (layer === 'satellites') {
+      await this.drainPendingSatelliteReload();
+    }
+  }
+
+  private async drainPendingSatelliteReload(): Promise<void> {
+    if (!this.satelliteReloadPending) return;
+    this.satelliteReloadPending = false;
+    if (this.ctx.isDestroyed || this.ctx.mapLayers?.satellites === false) return;
+    await this.loadDataForLayer('satellites');
   }
 
   async loadSatellites(): Promise<void> {
     this.stopSatellitePropagation();
-    const {
-      fetchSatelliteTLEs,
-      initSatRecs,
-      propagatePositions,
-      setTrackedSatelliteTles,
-      startPropagationLoop,
-    } = await import('@/services/satellites');
-    const data = await fetchSatelliteTLEs();
-    if (!data || data.length === 0) {
-      // Confirmed empty, expired, or unavailable without last-good data:
-      // clear the layer instead of leaving the previous orbits on the map.
-      this.cachedSatRecs = [];
-      setTrackedSatelliteTles([]);
-      this.ctx.map?.setSatellites([]);
-      return;
-    }
+    const generation = this.satelliteLoadGeneration;
+    this.activeSatelliteLoadGeneration = generation;
     try {
-      this.cachedSatRecs = await initSatRecs(data);
-      // The card's element-set lookup follows the records the layer draws, not the last fetch.
-      setTrackedSatelliteTles(data, this.cachedSatRecs);
-    } catch (err) {
-      console.error('[satellites] failed to initialize satellite propagation', err);
-      this.cachedSatRecs = [];
-      setTrackedSatelliteTles([]);
-      this.ctx.map?.setSatellites([]);
-      return;
+      let mod: typeof import('@/services/satellites');
+      try {
+        mod = await import('@/services/satellites');
+      } catch (err) {
+        console.error('[satellites] failed to load satellites module', err);
+        return;
+      }
+      const isSatelliteLoadStale = (): boolean => (
+        this.ctx.isDestroyed
+        || this.ctx.mapLayers?.satellites === false
+        || generation !== this.satelliteLoadGeneration
+      );
+      if (isSatelliteLoadStale()) return;
+      const {
+        fetchSatelliteTLEs,
+        initSatRecs,
+        propagatePositions,
+        setTrackedSatelliteTles,
+        startPropagationLoop,
+      } = mod;
+      const data = await fetchSatelliteTLEs();
+      if (isSatelliteLoadStale()) return;
+      if (!data || data.length === 0) {
+        // Confirmed empty, expired, or unavailable without last-good data:
+        // clear the layer instead of leaving the previous orbits on the map.
+        this.cachedSatRecs = [];
+        setTrackedSatelliteTles([]);
+        this.ctx.map?.setSatellites([]);
+        return;
+      }
+      try {
+        this.cachedSatRecs = await initSatRecs(data);
+        if (isSatelliteLoadStale()) {
+          this.cachedSatRecs = [];
+          return;
+        }
+        // The card's element-set lookup follows the records the layer draws, not the last fetch.
+        setTrackedSatelliteTles(data, this.cachedSatRecs);
+      } catch (err) {
+        console.error('[satellites] failed to initialize satellite propagation', err);
+        if (isSatelliteLoadStale()) return;
+        this.cachedSatRecs = [];
+        setTrackedSatelliteTles([]);
+        this.ctx.map?.setSatellites([]);
+        return;
+      }
+      const positions = propagatePositions(this.cachedSatRecs);
+      this.ctx.map?.setSatellites(positions);
+      this.satellitePropagationCleanup = startPropagationLoop(this.cachedSatRecs, (pos) => {
+        if (this.ctx.isDestroyed || this.ctx.mapLayers?.satellites === false) {
+          this.stopSatellitePropagation();
+          return;
+        }
+        this.ctx.map?.setSatellites(pos);
+      }, 3000);
+    } finally {
+      if (this.activeSatelliteLoadGeneration === generation) {
+        this.activeSatelliteLoadGeneration = null;
+      }
     }
-    const positions = propagatePositions(this.cachedSatRecs);
-    this.ctx.map?.setSatellites(positions);
-    this.satellitePropagationCleanup = startPropagationLoop(this.cachedSatRecs, (pos) => {
-      this.ctx.map?.setSatellites(pos);
-    }, 3000);
   }
 
   private stopSatellitePropagation(): void {
+    this.satelliteLoadGeneration += 1;
+    this.satelliteReloadPending = false;
     this.satellitePropagationCleanup?.();
     this.satellitePropagationCleanup = null;
   }
@@ -1670,7 +1744,22 @@ export class DataLoaderManager implements AppModule {
     }
   }
 
-  private findFlashLocation(title: string): { lat: number; lon: number } | null {
+  private flashGeoModulePromise: Promise<typeof import('@/config/geo')> | null = null;
+
+  private getFlashGeoModule(): Promise<typeof import('@/config/geo')> {
+    if (!this.flashGeoModulePromise) {
+      this.flashGeoModulePromise = import('@/config/geo').catch((err) => {
+        this.flashGeoModulePromise = null;
+        throw err;
+      });
+    }
+    return this.flashGeoModulePromise;
+  }
+
+  private findFlashLocation(
+    title: string,
+    geo: Pick<typeof import('@/config/geo'), 'INTEL_HOTSPOTS' | 'CONFLICT_ZONES'>,
+  ): { lat: number; lon: number } | null {
     const tokens = tokenizeForMatch(title);
     let bestMatch: { lat: number; lon: number; matches: number } | null = null;
 
@@ -1686,14 +1775,14 @@ export class DataLoaderManager implements AppModule {
       return matches;
     };
 
-    for (const hotspot of INTEL_HOTSPOTS) {
+    for (const hotspot of geo.INTEL_HOTSPOTS) {
       const matches = countKeywordMatches(hotspot.keywords);
       if (matches > 0 && (!bestMatch || matches > bestMatch.matches)) {
         bestMatch = { lat: hotspot.lat, lon: hotspot.lon, matches };
       }
     }
 
-    for (const conflict of CONFLICT_ZONES) {
+    for (const conflict of geo.CONFLICT_ZONES) {
       const matches = countKeywordMatches(conflict.keywords);
       if (matches > 0 && (!bestMatch || matches > bestMatch.matches)) {
         bestMatch = { lat: conflict.center[1], lon: conflict.center[0], matches };
@@ -1714,19 +1803,31 @@ export class DataLoaderManager implements AppModule {
       }
     }
 
+    const candidates: Array<{ item: NewsItem; cacheKey: string }> = [];
     for (const item of items) {
       const cacheKey = `${item.source}|${item.link || item.title}`;
       const lastSeen = this.mapFlashCache.get(cacheKey);
       if (lastSeen && now - lastSeen < this.MAP_FLASH_COOLDOWN_MS) {
         continue;
       }
-
-      const location = this.findFlashLocation(item.title);
-      if (!location) continue;
-
-      this.ctx.map.flashLocation(location.lat, location.lon);
-      this.mapFlashCache.set(cacheKey, now);
+      candidates.push({ item, cacheKey });
     }
+    if (candidates.length === 0) return;
+
+    void this.getFlashGeoModule()
+      .then((geo) => {
+        if (this.ctx.isDestroyed || !this.ctx.map || !getAiFlowSettings().mapNewsFlash) return;
+        const flashNow = Date.now();
+        for (const { item, cacheKey } of candidates) {
+          const lastSeen = this.mapFlashCache.get(cacheKey);
+          if (lastSeen && flashNow - lastSeen < this.MAP_FLASH_COOLDOWN_MS) continue;
+          const location = this.findFlashLocation(item.title, geo);
+          if (!location) continue;
+          this.ctx.map.flashLocation(location.lat, location.lon);
+          this.mapFlashCache.set(cacheKey, flashNow);
+        }
+      })
+      .catch(() => {});
   }
 
   getTimeRangeWindowMs(range: TimeRange): number {
@@ -1974,10 +2075,32 @@ export class DataLoaderManager implements AppModule {
         return [];
       }
 
-      // Desktop outage fallback (KTD9): a capped, fixed prefix of the catalog
-      // feeds this UI language can read, so an outage's repeated attempts
-      // fetch the same few feeds.
-      const reachableFeeds = filterFeedsByLanguage(enabledFeeds, getCurrentLanguage());
+      // Desktop outage fallback (KTD9): load the full URL-bearing catalog only
+      // when outage fallback actually runs (preserving caller-provided URLs in
+      // direct unit tests), and fetch a capped, fixed prefix of the catalog
+      // feeds this UI language can read.
+      const hasUrls = enabledFeeds.every((f) => 'url' in f && (f as { url?: unknown }).url !== undefined);
+      const [{ fetchCategoryFeeds, getFeedFailures }, fullFeedsMod] = await Promise.all([
+        getRssModule(),
+        hasUrls ? Promise.resolve(null) : import('@/config/feeds'),
+      ]);
+      const enabledFullFeeds = hasUrls
+        ? (enabledFeeds as unknown as import('@/types').Feed[])
+        : (() => {
+          const catalogFeeds = (isCustom
+            ? fullFeedsMod!.CANONICAL_FEEDS[category]
+            : (fullFeedsMod!.FEEDS[category] ?? fullFeedsMod!.CANONICAL_FEEDS[category])) ?? [];
+          const byName = new Map<string, import('@/types').Feed[]>();
+          for (const feed of catalogFeeds) {
+            const queue = byName.get(feed.name);
+            if (queue) queue.push(feed);
+            else byName.set(feed.name, [feed]);
+          }
+          return enabledFeeds
+            .map((f) => byName.get(f.name)?.shift())
+            .filter((f): f is import('@/types').Feed => f !== undefined);
+        })();
+      const reachableFeeds = filterFeedsByLanguage(enabledFullFeeds, getCurrentLanguage());
       const fallbackFeeds = this.selectLimitedFeeds(reachableFeeds, this.outageFallbackCategoryFeedLimit);
       console.warn(`[News] Digest missing for "${category}", outage fallback fetching ${fallbackFeeds.length}/${reachableFeeds.length} feeds`);
 
@@ -2014,7 +2137,6 @@ export class DataLoaderManager implements AppModule {
         }
       };
 
-      const { fetchCategoryFeeds, getFeedFailures } = await getRssModule();
       const items = await fetchCategoryFeeds(fallbackFeeds, {
         batchSize: this.outageFallbackBatchSize,
         onBatch: (partialItems) => {
@@ -2184,12 +2306,21 @@ export class DataLoaderManager implements AppModule {
     }
 
     recordSelectedFreshness(false);
-    const fallbackIntelFeeds = this.selectLimitedFeeds(enabledIntelSources, this.outageFallbackIntelFeedLimit);
-    console.warn(`[News] Intel digest missing, outage fallback fetching ${fallbackIntelFeeds.length}/${enabledIntelSources.length} feeds`);
 
     let intel: NewsItem[];
     try {
-      const { fetchCategoryFeeds } = await getRssModule();
+      const [{ fetchCategoryFeeds }, fullFeedsMod] = await Promise.all([
+        getRssModule(),
+        import('@/config/feeds'),
+      ]);
+      const enabledFullIntelSources = fullFeedsMod.INTEL_SOURCES.filter(
+        (f) => !this.ctx.disabledSources.has(f.name),
+      );
+      const fallbackIntelFeeds = this.selectLimitedFeeds(
+        enabledFullIntelSources,
+        this.outageFallbackIntelFeedLimit,
+      );
+      console.warn(`[News] Intel digest missing, outage fallback fetching ${fallbackIntelFeeds.length}/${enabledFullIntelSources.length} feeds`);
       intel = await fetchCategoryFeeds(fallbackIntelFeeds, { batchSize: this.outageFallbackBatchSize });
     } catch (e) {
       recordSelectedFreshness(false);
@@ -2219,7 +2350,7 @@ export class DataLoaderManager implements AppModule {
    * categories aren't in the active edition's digest, so they're flagged
    * `isCustom` and read from the editions that carry them in loadNewsCategory().
    */
-  private resolveEnabledNewsCategories(): ResolvedCategory[] {
+  private resolveEnabledNewsCategories(): ResolvedCategory<FeedMeta>[] {
     return resolveNewsCategories(
       FEEDS,
       CANONICAL_FEEDS,
@@ -2588,9 +2719,19 @@ export class DataLoaderManager implements AppModule {
 
       const locatedClusters = this.ctx.latestClusters
         .filter((c): c is typeof c & { lat: number; lon: number } => c.lat != null && c.lon != null);
-      const { assessCorroboration, evidenceFromCluster } = locatedClusters.length > 0
-        ? await import('@/utils/corroboration-flag')
-        : { assessCorroboration: null, evidenceFromCluster: null };
+      let assessCorroboration: typeof import('@/utils/corroboration-flag').assessCorroboration | null = null;
+      let evidenceFromCluster: typeof import('@/utils/corroboration-flag').evidenceFromCluster | null = null;
+      if (locatedClusters.length > 0) {
+        try {
+          const mod = await import('@/utils/corroboration-flag');
+          assessCorroboration = mod.assessCorroboration;
+          evidenceFromCluster = mod.evidenceFromCluster;
+        } catch (err) {
+          // Keep committed clusters, Insights, Threat Timeline, and map pins intact
+          // if the optional corroboration-flag chunk fails to load.
+          console.warn('[App] Corroboration flag chunk failed to load; plotting news pins without verdict:', err);
+        }
+      }
       if (!this.isCurrentNewsLoad(generation)) return;
       const geoLocated = locatedClusters.map(c => ({
         lat: c.lat,
@@ -2599,7 +2740,9 @@ export class DataLoaderManager implements AppModule {
         threatLevel: c.threat?.level ?? 'info',
         timestamp: c.lastUpdated,
         // #9213: the verdict the News panel shows for this cluster.
-        corroboration: assessCorroboration!(evidenceFromCluster!(c)),
+        ...(assessCorroboration && evidenceFromCluster
+          ? { corroboration: assessCorroboration(evidenceFromCluster(c)) }
+          : {}),
       }));
       if (geoLocated.length > 0 || landed) {
         this.ctx.map?.setNewsLocations(geoLocated);
@@ -2844,7 +2987,7 @@ export class DataLoaderManager implements AppModule {
     }
     const {
       fetchMultipleStocks, fetchCommodityQuotes, fetchPhysicalDivergence, fetchPhysicalPremiums, fetchSectors, warmCommodityCache, warmSectorCache,
-      fetchCrypto, fetchCryptoSectors, fetchDefiTokens, fetchAiTokens, fetchOtherTokens,
+      fetchCrypto, getLastCryptoUpdatedAt, fetchCryptoSectors, fetchDefiTokens, fetchAiTokens, fetchOtherTokens,
     } = marketMod;
     try {
       const customEntries = getMarketWatchlistEntries();
@@ -2881,6 +3024,10 @@ export class DataLoaderManager implements AppModule {
         }));
         if (isCurrent()) {
           this.ctx.latestMarkets = data;
+          if (data.some(d => d.price !== null)) {
+            const parsedAsOf = hydratedMarkets?.asOf ? Date.parse(hydratedMarkets.asOf) : NaN;
+            this.ctx.latestMarketsUpdatedAt = Number.isFinite(parsedAsOf) && parsedAsOf > 0 ? parsedAsOf : Date.now();
+          }
           marketsPanel?.renderMarkets(data);
         }
         stocksResult = {
@@ -2898,6 +3045,9 @@ export class DataLoaderManager implements AppModule {
         });
         if (isCurrent()) {
           this.ctx.latestMarkets = stocksResult.data;
+          if (stocksResult.data.some(d => d.price !== null) && stocksResult.observedAt != null) {
+            this.ctx.latestMarketsUpdatedAt = stocksResult.observedAt;
+          }
           marketsPanel?.renderMarkets(stocksResult.data, stocksResult.rateLimited, stocksResult.unavailableSymbols);
         }
       }
@@ -2988,6 +3138,7 @@ export class DataLoaderManager implements AppModule {
 
       const commoditiesPanel = this.ctx.panels['commodities'] as CommoditiesPanel | undefined;
       const energyPanel = this.ctx.panels['energy-complex'] as EnergyComplexPanel | undefined;
+      const economicCorrelationPanel = this.ctx.panels['economic-correlation'];
       const mapCommodity = (c: MarketData) => ({
         symbol: c.symbol, display: c.display, price: c.price, change: c.change, sparkline: c.sparkline,
         sparklineIntervalSeconds: c.sparklineIntervalSeconds, sparklineStartAt: c.sparklineStartAt,
@@ -2996,14 +3147,15 @@ export class DataLoaderManager implements AppModule {
       const filterCommodityTape = (data: MarketData[]) => data.filter((item) => item.symbol !== '^VIX' && !energySymbols.has(item.symbol));
       const filterEnergyTape = (data: MarketData[]) => data.filter((item) => energySymbols.has(item.symbol));
 
-      if (commoditiesPanel || energyPanel) {
+      if (commoditiesPanel || energyPanel || economicCorrelationPanel) {
         // Hydrate commodities from bootstrap (same pattern as sectors/markets)
         const hydratedCommodities = getHydratedData('commodityQuotes') as ListCommodityQuotesResponse | undefined;
         const skipFetch = stockAvailability.skipCommodityFetch;
-        let metalsLoaded = skipFetch;
-        let energyLoaded = skipFetch;
+        let metalsLoaded = skipFetch || !commoditiesPanel;
+        let energyLoaded = skipFetch || !energyPanel;
+        let correlationCommoditiesLoaded = skipFetch || !economicCorrelationPanel;
 
-        if (!(metalsLoaded && energyLoaded) && hydratedCommodities?.quotes?.length) {
+        if (!(metalsLoaded && energyLoaded && correlationCommoditiesLoaded) && hydratedCommodities?.quotes?.length) {
           // Warm the circuit-breaker cache so SWR serves stale data if the
           // first scheduled live call fails (bootstrap hydration bypasses the RPC).
           warmCommodityCache(hydratedCommodities);
@@ -3023,6 +3175,11 @@ export class DataLoaderManager implements AppModule {
           }));
           const commodityMapped = filterCommodityTape(data).map(mapCommodity);
           const energyMapped = filterEnergyTape(data);
+          if (isCurrent() && data.some(d => d.price !== null)) {
+            this.ctx.latestCommodities = data;
+            this.ctx.latestCommoditiesUpdatedAt = Date.now();
+            correlationCommoditiesLoaded = true;
+          }
           if (commoditiesPanel && commodityMapped.some(d => d.price !== null)) {
             commoditiesPanel.renderCommodities(commodityMapped);
             metalsLoaded = true;
@@ -3033,7 +3190,7 @@ export class DataLoaderManager implements AppModule {
           }
         }
 
-        for (let attempt = 0; attempt < 1 && (!metalsLoaded || !energyLoaded); attempt++) {
+        for (let attempt = 0; attempt < 1 && (!metalsLoaded || !energyLoaded || !correlationCommoditiesLoaded); attempt++) {
           const commoditiesResult = await fetchCommodityQuotes(COMMODITIES, {
             onBatch: (partial) => {
               const commodityMapped = filterCommodityTape(partial).map(mapCommodity);
@@ -3044,6 +3201,13 @@ export class DataLoaderManager implements AppModule {
           });
           const commodityMapped = filterCommodityTape(commoditiesResult.data).map(mapCommodity);
           const energyMapped = filterEnergyTape(commoditiesResult.data);
+          if (isCurrent() && commoditiesResult.data.some(d => d.price !== null)) {
+            this.ctx.latestCommodities = commoditiesResult.data;
+            if (commoditiesResult.observedAt != null) {
+              this.ctx.latestCommoditiesUpdatedAt = commoditiesResult.observedAt;
+            }
+            correlationCommoditiesLoaded = true;
+          }
           if (commoditiesPanel && commodityMapped.some(d => d.price !== null)) {
             commoditiesPanel.renderCommodities(commodityMapped);
             metalsLoaded = true;
@@ -3053,8 +3217,8 @@ export class DataLoaderManager implements AppModule {
             energyLoaded = true;
           }
         }
-        if (!metalsLoaded) commoditiesPanel?.renderCommodities([]);
-        if (!energyLoaded) energyPanel?.updateTape([]);
+        if (commoditiesPanel && !metalsLoaded) commoditiesPanel.renderCommodities([]);
+        if (energyPanel && !energyLoaded) energyPanel.updateTape([]);
       }
 
       // Physical premiums + divergence index are Pro (#6436/#6448). Skipping
@@ -3104,6 +3268,18 @@ export class DataLoaderManager implements AppModule {
     try {
       const cryptoPanel = this.ctx.panels['crypto'] as CryptoPanel | undefined;
       const crypto = await fetchCrypto();
+      if (isCurrent() && crypto.length > 0) {
+        this.ctx.latestCrypto = crypto.map((c) => ({
+          symbol: c.symbol,
+          name: c.name,
+          display: c.name || c.symbol,
+          price: c.price,
+          change: c.change,
+          sparkline: c.sparkline,
+        }));
+        const cryptoUpdatedAt = getLastCryptoUpdatedAt();
+        if (cryptoUpdatedAt > 0) this.ctx.latestCryptoUpdatedAt = cryptoUpdatedAt;
+      }
       cryptoPanel?.renderCrypto(crypto);
       this.ctx.statusPanel?.updateApi('CoinGecko', { status: crypto.length > 0 ? 'ok' : 'error' });
     } catch {
@@ -5441,7 +5617,14 @@ export class DataLoaderManager implements AppModule {
   }
 
   private async loadKindnessData(): Promise<void> {
-    const { fetchKindnessData } = await import('@/services/kindness-data');
+    let fetchKindnessData: typeof import('@/services/kindness-data').fetchKindnessData;
+    try {
+      ({ fetchKindnessData } = await import('@/services/kindness-data'));
+    } catch (err) {
+      console.warn('[App] Kindness data module failed to load:', err);
+      return;
+    }
+    if (this.ctx.isDestroyed || this.ctx.mapLayers?.kindness === false) return;
     const kindnessItems = fetchKindnessData(
       this.ctx.happyAllItems.map(item => ({
         title: item.title,
@@ -5463,11 +5646,15 @@ export class DataLoaderManager implements AppModule {
     this.callPanel('species', 'setData', species);
     this.ctx.map?.setSpeciesRecoveryZones(species);
     if (SITE_VARIANT === 'happy' && species.length > 0) {
-      const { checkMilestones } = await import('@/services/celebration');
-      checkMilestones({
-        speciesRecoveries: species.map(s => ({ name: s.commonName, status: s.recoveryStatus })),
-        newSpeciesCount: species.length,
-      });
+      try {
+        const { checkMilestones } = await import('@/services/celebration');
+        checkMilestones({
+          speciesRecoveries: species.map(s => ({ name: s.commonName, status: s.recoveryStatus })),
+          newSpeciesCount: species.length,
+        });
+      } catch {
+        // Celebration milestones are optional and must not fail species loading.
+      }
     }
   }
 
@@ -5476,10 +5663,14 @@ export class DataLoaderManager implements AppModule {
     const result = await fetchRenewableEnergyData();
     this.callPanel('renewable', 'setData', result);
     if (SITE_VARIANT === 'happy' && result.state === 'live' && result.data?.globalPercentage) {
-      const { checkMilestones } = await import('@/services/celebration');
-      checkMilestones({
-        renewablePercent: result.data.globalPercentage,
-      });
+      try {
+        const { checkMilestones } = await import('@/services/celebration');
+        checkMilestones({
+          renewablePercent: result.data.globalPercentage,
+        });
+      } catch {
+        // Celebration milestones are optional and must not abort EIA capacity loading.
+      }
     }
     try {
       const capacity = await fetchEnergyCapacity();
