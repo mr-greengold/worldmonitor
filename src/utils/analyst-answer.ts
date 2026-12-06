@@ -11,7 +11,7 @@
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { postProcessAnalystHtml } from './analyst-markdown';
-import { h, setTrustedHtml, trustedHtml, type TrustedHtml } from './dom-utils';
+import { h, trustedHtml, type TrustedHtml } from './dom-utils';
 import {
   CITATION_MARKER_RE,
   formatCitationDate,
@@ -25,7 +25,9 @@ export const ANALYST_PURIFY_CONFIG = {
     'ul', 'ol', 'li', 'code', 'pre',
     'table', 'thead', 'tbody', 'tr', 'th', 'td',
     'div', 'span'],
-  ALLOWED_ATTR: ['class'],
+  // `start` keeps a numbered list that a paragraph splits counting on (marked
+  // writes <ol start="3">). It is a number: it loads nothing.
+  ALLOWED_ATTR: ['class', 'start'],
   ALLOW_DATA_ATTR: false,
   // DOMPurify keeps aria-* even when ALLOWED_ATTR omits them; an injected
   // aria-hidden would hide the analysis from screen readers (parity with DeductionPanel).
@@ -118,18 +120,6 @@ export function linkCitationMarkers(root: Element, citations: readonly AnalystCi
     node.parentNode?.replaceChild(frag, node);
   }
   return cited;
-}
-
-/**
- * The numbers an answer cites, decided exactly as the panel decides which
- * markers to link: the answer is rendered and linked off-document. Export
- * uses this so its Sources match what the panel showed.
- */
-export function citedInAnswer(content: string, citations: readonly AnalystCitation[]): number[] {
-  if (citations.length === 0) return [];
-  const probe = document.createElement('div');
-  setTrustedHtml(probe, renderAnalystMarkdown(content));
-  return linkCitationMarkers(probe, citations);
 }
 
 /**
