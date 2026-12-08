@@ -111,7 +111,7 @@ Free 与未登录的仪表盘用户在信息流增强上仍可使用常规的关
 |------|------|------|
 | 每个已认证用户 | **200** 次未缓存 Yahoo 历史抓取 | UTC 日 |
 
-200 次上限相当于四次完整的 50 代码 Pro 自选列表灌入。缓存命中与无效代码不消耗该额度。超出时返回 **429**，并给出到下一个 **00:00 UTC** 的 `Retry-After`。若配额存储无法证明预留成功，该路由 **失败关闭** 并返回 **503**，不会放行 Yahoo 抓取。
+200 次上限相当于四次完整的 50 代码 Pro 自选列表灌入。缓存命中不消耗该额度；凡是实际请求了 Yahoo 的调用都会消耗，包括无效代码和 Yahoo 报错。超出时返回 **429**，并给出到下一个 **00:00 UTC** 的 `Retry-After`。若配额存储无法证明预留成功，该路由 **失败关闭** 并返回 **503**，不会放行 Yahoo 抓取。
 
 ## OAuth 端点
 
@@ -140,7 +140,7 @@ Free 与未登录的仪表盘用户在信息流增强上仍可使用常规的关
 | `GET /api/reverse-geocode` | 60 | 60 秒 | 按 IP |
 | `GET /api/infrastructure/v1/reverse-geocode` | 60 | 60 秒 | 按 IP |
 
-两个边缘处理函数（`/api/skills/fetch-agentskills`、`/api/youtube/live`）通过 `checkScopedRateLimit`/`checkRateLimit` 在处理函数内部执行其额度；`/api/reverse-geocode` 根据 `api/*.js` 约束将按 IP 额度镜像为字面常量；`/api/infrastructure/v1/reverse-geocode` 是网关 RPC，由网关通过 `checkEndpointRateLimit` 执行其按 IP 额度（Redis 故障时默认失败关闭）。共享缓存未命中后，两条 reverse-geocode 路由还会在调用 Nominatim 之前共用一个失败关闭的提供商级 Redis 桶，限速为每秒 1 个请求；缓存命中不会消耗该聚合额度。
+两个边缘处理函数（`/api/skills/fetch-agentskills`、`/api/youtube/live`）通过 `checkScopedRateLimit`/`checkRateLimit` 在处理函数内部执行其额度；`/api/reverse-geocode` 根据 `api/*.js` 约束将按 IP 额度镜像为字面常量；`/api/infrastructure/v1/reverse-geocode` 是网关 RPC，由网关通过 `checkEndpointRateLimit` 执行其按 IP 额度（Redis 故障时默认失败关闭）。共享缓存未命中后，两条 reverse-geocode 路由还会在调用 Nominatim 之前共用一个失败关闭的提供商级 Redis 桶，限速为每秒 1 个请求；缓存命中不会消耗该聚合额度。在该桶之前，每个调用方每 60 秒最多消耗 10 次缓存未命中，因此单个 IP 或主体无法占满整个提供商额度（使用多个 IP 的客户端每个 IP 各有一份额度）。匿名调用方按 IP 计，两条路由共用一份额度；共用同一 IP 的调用方共享这 10 次。带有 API 密钥或会话主体的网关调用方改按主体计，因此在网关路由上拥有单独的额度。
 
 ## 写入端点
 
