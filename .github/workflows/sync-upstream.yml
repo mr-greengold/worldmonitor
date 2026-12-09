@@ -2,31 +2,45 @@ name: Sync fork with upstream
 
 on:
   schedule:
-    # Every 6 hours, every day (UTC)
-    # Frequent syncing picks up upstream updates as soon as they land
     - cron: "5 */4 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
     steps:
-      - name: Sync upstream
+      - name: Sync upstream (rebase, no hard reset)
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           echo "Attempting fast-forward sync..."
-          if ! gh repo sync ${{ github.repository }} -b main; then
-            echo "Fast-forward failed (diverged fork?), performing hard reset..."
-            git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" repo
-            cd repo
-            git remote add upstream https://github.com/koala73/worldmonitor.git
-            git fetch upstream main
-            git checkout main
-            git reset --hard upstream/main
-            git push origin main --force
-          else
+          # Fast-forward only works if the fork has no commits of its own on main.
+          if gh repo sync ${{ github.repository }} -b main; then
             echo "Fast-forward sync completed."
+            exit 0
           fi
+          echo "Fast-forward failed (diverged fork?), rebasing fork commits on upstream..."
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" repo
+          cd repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/koala73/worldmonitor.git
+          git fetch upstream main
+          git checkout main
+          # Rebase the fork's own commits on top of upstream/main:
+          # fork-only files (this workflow included) are preserved, not deleted.
+          if ! git rebase upstream/main; then
+            echo "::error::Rebase failed: conflict on a file changed by both the fork and upstream. Resolve manually."
+            exit 1
+          fi
+          git push origin main --force-with-lease
+          echo "Rebase sync completed."
