@@ -1103,7 +1103,20 @@
       "productionProLocked": "Виконайте оновлення до PRO для поділу гірництва та нафтопереробних заводів за країнами з концентрацією (індекс концентрації виробників) за етапом.",
       "partialTransitCoverage": "Дані про транзит недоступні: {{names}}",
       "oilPipelinesUnavailable": "Дані про нафтопроводи недоступні",
-      "gasPipelinesUnavailable": "Дані про газопроводи недоступні"
+      "gasPipelinesUnavailable": "Дані про газопроводи недоступні",
+      "factWarning": "Попередження",
+      "factTraffic": "Трафік порівняно з нормою",
+      "factCoverage": "Корисне покриття",
+      "warningsUnavailable": "Попередження недоступні",
+      "transitCountUnavailable": "Кількість транзитів недоступна",
+      "coverageTimeUnavailable": "Час покриття недоступний",
+      "partialCoverage": "часткове покриття",
+      "avg7dVsBaseline": "Середнє за 7 днів {{avg}}/день порівняно з базовим рівнем {{baseline}}/день",
+      "baselinePerDay": "базовий рівень {{baseline}}/день",
+      "flowVsNormal": "~{{current}} млн барелів/день ({{pct}}% від норми {{baseline}} млн барелів/день)",
+      "coverageTransits": "транзити {{date}}",
+      "coverageFlow": "потік {{date}}",
+      "coverageStatus": "статус {{date}}"
     },
     "tradePolicy": {
       "overview": "Огляд",
@@ -5874,6 +5887,7 @@
       "latest": "Останній знімок",
       "nextPass": "Наступний проліт",
       "noImage": "Нещодавніх знімків не знайдено",
+      "noGeostationary": "Немає геостаціонарного знімка біля цього зведення",
       "noPass": "Прольотів у найближчі 72 години немає",
       "openEvidence": "Відкрити докази",
       "compareEvent": "До / після",
@@ -5882,11 +5896,20 @@
       "compareReportLocked": "Знімки поблизу дати повідомлення · Pro",
       "compareSearching": "Пошук знімків до і після {{date}}…",
       "compareNoAfter": "Після {{date}} чіткого знімка ще немає.",
+      "predatesEvent": "Знято до початку цієї події {{date}}",
       "compareNoAfterWindow": "Немає чіткого знімка протягом {{days}} днів після {{date}}.",
       "compareNoBefore": "У вікні архіву немає чіткого знімка до {{date}}.",
       "compareFailed": "Пошук в архіві не вдався. Спробуйте ще раз.",
       "imageAlt": "Супутниковий вигляд від {{source}}",
       "unavailable": "Не вдалося завантажити супутникові знімки.",
+      "evidenceWildfires": "Оптичні та радарні межі згарища",
+      "evidenceFloods": "Радарні межі води (крізь хмарність)",
+      "evidenceFloodsOptical": "Оптичні межі води (радар недоступний)",
+      "evidenceStorms": "Геостаціонарний метеознімок біля часу зведення",
+      "evidenceVolcanoes": "Оптичні межі попелу, лави й згарища",
+      "evidenceVolcanoesRadar": "Радарні зміни поверхні (оптика прихована)",
+      "evidenceLandslides": "Оптичні зміни поверхні",
+      "evidenceLandslidesRadar": "Радарні зміни схилу (оптика прихована)",
       "fire": {
         "title": "Виявлення пожеж з супутника",
         "detected": "Виявлено",
@@ -5907,7 +5930,9 @@
         "mosaicNoLayer": "Щоденна мозаїка недоступна для цього супутника.",
         "mosaicUnavailable": "Щоденна мозаїка не завантажилася.",
         "mosaicAlt": "NASA GIBS {{source}} щоденна мозаїка для {{date}}"
-      }
+      },
+      "startTerminal": "Початковий термінал",
+      "endTerminal": "Кінцевий термінал"
     },
     "site": {
       "heading": "Відстежуваний об'єкт",

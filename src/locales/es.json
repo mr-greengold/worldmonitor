@@ -980,7 +980,20 @@
       "productionProLocked": "Actualiza a PRO para obtener acciones de minas y refinerías por país con concentración (índice de concentración de productores) por etapa.",
       "partialTransitCoverage": "Datos de tránsito no disponibles para {{names}}",
       "oilPipelinesUnavailable": "Datos de oleoductos no disponibles",
-      "gasPipelinesUnavailable": "Datos de gasoductos no disponibles"
+      "gasPipelinesUnavailable": "Datos de gasoductos no disponibles",
+      "factWarning": "Advertencia",
+      "factTraffic": "Tráfico vs normal",
+      "factCoverage": "Cobertura utilizable",
+      "warningsUnavailable": "Advertencias no disponibles",
+      "transitCountUnavailable": "Recuento de tránsitos no disponible",
+      "coverageTimeUnavailable": "Tiempo de cobertura no disponible",
+      "partialCoverage": "cobertura parcial",
+      "avg7dVsBaseline": "promedio 7d {{avg}}/día vs {{baseline}}/día de línea base",
+      "baselinePerDay": "línea base {{baseline}}/día",
+      "flowVsNormal": "~{{current}} mb/d ({{pct}}% de {{baseline}} mb/d normal)",
+      "coverageTransits": "tránsitos {{date}}",
+      "coverageFlow": "flujo {{date}}",
+      "coverageStatus": "estado {{date}}"
     },
     "tradePolicy": {
       "tariffs": "Aranceles",
@@ -5830,6 +5843,7 @@
       "latest": "Imagen más reciente",
       "nextPass": "Próximo paso",
       "noImage": "No se encontró ninguna imagen reciente",
+      "noGeostationary": "Sin imagen geoestacionaria cerca de este aviso",
       "noPass": "Ningún paso previsto en 72 horas",
       "openEvidence": "Abrir evidencias",
       "compareEvent": "Antes / después",
@@ -5838,11 +5852,20 @@
       "compareReportLocked": "Imágenes en torno a la fecha del informe · Pro",
       "compareSearching": "Buscando escenas antes y después del {{date}}…",
       "compareNoAfter": "Aún no hay escena despejada desde el {{date}}.",
+      "predatesEvent": "Tomada antes de que empezara este evento el {{date}}",
       "compareNoAfterWindow": "No hay escena despejada en los {{days}} días posteriores al {{date}}.",
       "compareNoBefore": "No hay escena despejada antes del {{date}} en la ventana del archivo.",
       "compareFailed": "La búsqueda en el archivo falló. Inténtalo de nuevo.",
       "imageAlt": "Vista satelital de {{source}}",
       "unavailable": "No se pudieron cargar las imágenes satelitales.",
+      "evidenceWildfires": "Extensión óptica y de radar de áreas quemadas",
+      "evidenceFloods": "Extensión de agua por radar (atraviesa las nubes)",
+      "evidenceFloodsOptical": "Extensión óptica de agua (radar no disponible)",
+      "evidenceStorms": "Imagen meteorológica geoestacionaria cerca de la hora del aviso",
+      "evidenceVolcanoes": "Extensión óptica de ceniza, lava y quema",
+      "evidenceVolcanoesRadar": "Cambio superficial por radar (óptica obstruida)",
+      "evidenceLandslides": "Cambio óptico de superficie",
+      "evidenceLandslidesRadar": "Cambio de ladera por radar (óptica obstruida)",
       "fire": {
         "title": "Detección de incendios por satélite",
         "detected": "Detectado",
@@ -5863,7 +5886,9 @@
         "mosaicNoLayer": "No hay mosaico diario disponible para este satélite.",
         "mosaicUnavailable": "El mosaico diario no se cargó.",
         "mosaicAlt": "Mosaico diario de {{source}} de NASA GIBS para {{date}}"
-      }
+      },
+      "startTerminal": "Terminal de inicio",
+      "endTerminal": "Terminal de destino"
     },
     "site": {
       "heading": "Sitio monitorizado",

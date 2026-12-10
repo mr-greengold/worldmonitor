@@ -1095,7 +1095,20 @@
       "productionProLocked": "Panda kwa PRO kwa sehemu za nchi ya mgodi na rafinery na mkusanyiko (fahirisi ya mkusanyiko wa uzalishaji) kwa hatua.",
       "partialTransitCoverage": "{{names}} data ya usafiri haipatikani",
       "oilPipelinesUnavailable": "Data ya mabomba ya mafuta haipatikani",
-      "gasPipelinesUnavailable": "Data ya mabomba ya gesi haipatikani"
+      "gasPipelinesUnavailable": "Data ya mabomba ya gesi haipatikani",
+      "factWarning": "Onyo",
+      "factTraffic": "Trafiki dhidi ya kawaida",
+      "factCoverage": "Kufunikwa kunakoweza kutumika",
+      "warningsUnavailable": "Maonyo hayapatikani",
+      "transitCountUnavailable": "Idadi ya mapito haipatikani",
+      "coverageTimeUnavailable": "Wakati wa kufunikwa haupatikani",
+      "partialCoverage": "kufunikwa kwa sehemu",
+      "avg7dVsBaseline": "Wastani wa siku 7 {{avg}}/siku dhidi ya msingi {{baseline}}/siku",
+      "baselinePerDay": "msingi {{baseline}}/siku",
+      "flowVsNormal": "~mapipa milioni {{current}}/siku ({{pct}}% ya kawaida ya mapipa milioni {{baseline}}/siku)",
+      "coverageTransits": "mapito {{date}}",
+      "coverageFlow": "mtiririko {{date}}",
+      "coverageStatus": "hali {{date}}"
     },
     "tradePolicy": {
       "overview": "Muhtasari",
@@ -5786,6 +5799,7 @@
       "latest": "Picha ya hivi karibuni",
       "nextPass": "Mpito unaofuata",
       "noImage": "Hakuna picha ya hivi karibuni",
+      "noGeostationary": "Hakuna picha ya setilaiti tulivu karibu na tahadhari hii",
       "noPass": "Hakuna mpito ndani ya saa 72",
       "openEvidence": "Fungua ushahidi",
       "compareEvent": "Kabla / baada",
@@ -5794,11 +5808,20 @@
       "compareReportLocked": "Picha karibu na tarehe ya ripoti · Pro",
       "compareSearching": "Inatafuta picha kabla na baada ya {{date}}…",
       "compareNoAfter": "Bado hakuna picha safi tangu {{date}}.",
+      "predatesEvent": "Ilipigwa kabla ya tukio hili kuanza tarehe {{date}}",
       "compareNoAfterWindow": "Hakuna picha safi katika siku {{days}} baada ya {{date}}.",
       "compareNoBefore": "Hakuna picha safi kabla ya {{date}} katika kipindi cha kumbukumbu.",
       "compareFailed": "Utafutaji wa kumbukumbu umeshindwa. Jaribu tena.",
       "imageAlt": "Mwonekano wa setilaiti kutoka {{source}}",
       "unavailable": "Picha za setilaiti hazikupakia.",
+      "evidenceWildfires": "Eneo lililoungua kwa optiki na rada",
+      "evidenceFloods": "Eneo la maji kwa rada (huona kupitia mawingu)",
+      "evidenceFloodsOptical": "Eneo la maji kwa optiki (rada haipatikani)",
+      "evidenceStorms": "Picha ya hali ya hewa ya setilaiti tulivu karibu na muda wa tahadhari",
+      "evidenceVolcanoes": "Majivu ya volkano, lava na eneo lililoungua kwa optiki",
+      "evidenceVolcanoesRadar": "Mabadiliko ya ardhi kwa rada (optiki imefichwa)",
+      "evidenceLandslides": "Mabadiliko ya uso kwa optiki",
+      "evidenceLandslidesRadar": "Mabadiliko ya mteremko kwa rada (optiki imefichwa)",
       "fire": {
         "title": "Utambuzi wa moto kwa setilaiti",
         "detected": "Iligundulika",
@@ -5819,7 +5842,9 @@
         "mosaicNoLayer": "Hakuna mozaiki ya kila siku inayopatikana kwa sateliti hii.",
         "mosaicUnavailable": "Imeshindwa kupakia mozaiki ya kila siku.",
         "mosaicAlt": "Mozaiki ya kila siku ya NASA GIBS {{source}} kwa {{date}}"
-      }
+      },
+      "startTerminal": "Kituo cha kuanzia",
+      "endTerminal": "Kituo cha mwisho"
     },
     "site": {
       "heading": "Eneo linalofuatiliwa",
