@@ -353,6 +353,11 @@ const PROVIDER_OVERRIDES = {
     attribution: 'Credit Osinergmin SCOP daily retail-distributor price register (CL-Registro-precios-DMIN.csv); medians across distributors and USD/L conversions are derived values.',
     status: 'reviewed',
   },
+  'interactives.cnas.org': {
+    license: 'All rights reserved (CNAS site footer and Sovereign AI Index methodology memo v2.0, read 2026-12-11; no open data licence); the AI datacenter layer stores only facts (project names, sites, accelerator counts, power, sponsors, budgets), cites the primary source CNAS lists for each row, and copies no CNAS prose',
+    attribution: 'Credit the CNAS Sovereign AI Index and link to https://interactives.cnas.org/reports/sovereign-ai-index/; coordinates are geocoded from its location text.',
+    status: 'reviewed',
+  },
   'transparency.ems.rs': {
     license: "All rights reserved (AD Elektromreža Srbije site footer); reuse cleared by the WorldMonitor owner on 2026-11-26",
     attribution: "Credit Elektromreža Srbije (EMS) transparency platform and link to https://transparency.ems.rs/; hour placement in UTC is derived.",
@@ -765,8 +770,8 @@ const PROVIDER_OVERRIDES = {
   },
   'apps.bea.gov': {
     provider: 'U.S. Bureau of Economic Analysis (BEA)',
-    license: 'U.S. government public-domain release schedule',
-    attribution: 'U.S. Bureau of Economic Analysis news release schedule.',
+    license: 'U.S. government public-domain data',
+    attribution: 'U.S. Bureau of Economic Analysis news release schedule and GDP vintage history.',
     status: 'reviewed',
   },
   'apps.fas.usda.gov': {

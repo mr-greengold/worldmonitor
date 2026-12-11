@@ -81,10 +81,19 @@ import { corroborationLabelHtml } from '@/utils/corroboration-flag';
 import { renderLayerTruncationBadges, type LayerFeedCap } from '@/utils/layer-truncation-badge';
 import {
   derivePipelinePublicBadge,
+  pipelineBadgeExpiryMs,
   type PipelineEvidenceInput,
   type PipelinePublicBadge,
 } from '@/shared/pipeline-evidence';
 import { getCachedPipelineRegistries } from '@/shared/pipeline-registry-store';
+import { excludeWholePipelineDuplicates } from '@/shared/pipeline-duplicates';
+import {
+  ensurePipelineRoutes,
+  getCachedPipelineRoutes,
+  resolvePipelineRoutes,
+  resolvePipelineSegmentColor,
+  type PipelineRouteSet,
+} from '@/services/pipeline-routes';
 import {
   deriveStoragePublicBadge,
   type StorageEvidenceInput,
@@ -137,6 +146,7 @@ import {
 // off the eager @/config barrel and load only with this lazy renderer (#4404).
 import { STARTUP_HUBS, ACCELERATORS, TECH_HQS, CLOUD_REGIONS } from '@/config/tech-geo';
 import { AI_DATA_CENTERS } from '@/config/ai-datacenters';
+import { markerStackOffsets } from './marker-stack-offsets';
 import { AI_RESEARCH_LAB_SITES } from '@/config/ai-research-labs';
 import { UNDERSEA_CABLES, getCableSegments, NUCLEAR_FACILITIES, ECONOMIC_CENTERS, SPACEPORTS, CRITICAL_MINERALS, SANCTIONED_COUNTRIES_ALPHA2 } from '@/config/geo-map';
 import type { GulfInvestment } from '@/types';
@@ -1058,6 +1068,28 @@ export class DeckGLMap {
   private lastCableHighlightSignature = '';
   private lastCableHealthSignature = '';
   private lastPipelineHighlightSignature = '';
+  private lastEnergyPipelineHighlightSignature = '';
+  private unsubscribePipelineRoutes: (() => void) | null = null;
+  private cachedEnergyPipelineGas: unknown = null;
+  private cachedEnergyPipelineOil: unknown = null;
+  private cachedEnergyPipelineRouteSet: PipelineRouteSet | null = null;
+  private cachedEnergyPipelineBadgeExpiryMs = Infinity;
+  private cachedEnergyPipelineData: Array<{
+    id: string;
+    name: string;
+    operator: string;
+    commodityType: string;
+    points: Array<[number, number]>;
+    badge: PipelinePublicBadge;
+    coveredBy: number;
+    approximate: boolean;
+  }> | null = null;
+  // Stable reference so the route loader registers this instance once, however often it renders.
+  // render(), not updateLayers(): while rendering is paused (hidden window) render() records
+  // the redraw as pending, where updateLayers() would drop it.
+  private readonly onPipelineRoutesLoaded = (): void => {
+    if (!this.destroyed) this.render();
+  };
   // Static facility catalogs filtered once per map instance (#7777). The
   // nuclear and data-center builders run on every render; a fresh .filter()
   // per render hands deck.gl a new data container each time, so the
@@ -1067,6 +1099,7 @@ export class DeckGLMap {
   // object) drives updateTriggers.getSize/getColor.
   private activeNuclearFacilities: NuclearFacility[] | null = null;
   private activeDatacenters: AIDataCenter[] | null = null;
+  private datacenterStackOffsets: Map<string, [number, number]> | null = null;
   private debouncedRebuildLayers: (() => void) & { cancel(): void };
   private debouncedFetchBases: (() => void) & { cancel(): void };
   private debouncedFetchAircraft: (() => void) & { cancel(): void };
@@ -1703,6 +1736,11 @@ export class DeckGLMap {
     return this.activeDatacenters;
   }
 
+  private getDatacenterStackOffsets(): Map<string, [number, number]> {
+    this.datacenterStackOffsets ??= markerStackOffsets(this.getActiveDatacenters());
+    return this.datacenterStackOffsets;
+  }
+
   private hasRecentNews(now = Date.now()): boolean {
     for (const ts of this.newsLocationFirstSeen.values()) {
       if (now - ts < 30_000) return true;
@@ -1927,7 +1965,11 @@ export class DeckGLMap {
       properties: {
         index: i,
         country: dc.country,
-        chipCount: dc.chipCount,
+        chipCount: dc.chipCount ?? 0,
+        // A cluster's total is a lower bound or an estimate when a member has no count or a bounded one.
+        chipUnknown: dc.chipCount == null ? 1 : 0,
+        chipLowerBound: dc.chipCount != null && dc.chipCountBasis === 'minimum' ? 1 : 0,
+        chipApproximate: dc.chipCount != null && (dc.chipCountBasis === 'maximum' || dc.chipCountBasis === 'estimated') ? 1 : 0,
         powerMW: dc.powerMW ?? 0,
         status: dc.status,
       },
@@ -1939,12 +1981,18 @@ export class DeckGLMap {
         index: Number(props.index ?? 0),
         country: String(props.country ?? ''),
         totalChips: Number(props.chipCount ?? 0) || 0,
+        chipUnknownCount: Number(props.chipUnknown ?? 0),
+        chipLowerBoundCount: Number(props.chipLowerBound ?? 0),
+        chipApproximateCount: Number(props.chipApproximate ?? 0),
         totalPowerMW: Number(props.powerMW ?? 0) || 0,
         existingCount: props.status === 'existing' ? 1 : 0,
         plannedCount: props.status === 'planned' ? 1 : 0,
       }),
       reduce: (acc: Record<string, unknown>, props: Record<string, unknown>) => {
         acc.totalChips = Number(acc.totalChips ?? 0) + Number(props.totalChips ?? 0);
+        acc.chipUnknownCount = Number(acc.chipUnknownCount ?? 0) + Number(props.chipUnknownCount ?? 0);
+        acc.chipLowerBoundCount = Number(acc.chipLowerBoundCount ?? 0) + Number(props.chipLowerBoundCount ?? 0);
+        acc.chipApproximateCount = Number(acc.chipApproximateCount ?? 0) + Number(props.chipApproximateCount ?? 0);
         acc.totalPowerMW = Number(acc.totalPowerMW ?? 0) + Number(props.totalPowerMW ?? 0);
         acc.existingCount = Number(acc.existingCount ?? 0) + Number(props.existingCount ?? 0);
         acc.plannedCount = Number(acc.plannedCount ?? 0) + Number(props.plannedCount ?? 0);
@@ -2129,6 +2177,9 @@ export class DeckGLMap {
             region: String(props.country ?? ''),
             country: String(props.country ?? ''),
             totalChips,
+            chipUnknownCount: Number(props.chipUnknownCount ?? 0),
+            chipLowerBoundCount: Number(props.chipLowerBoundCount ?? 0),
+            chipApproximateCount: Number(props.chipApproximateCount ?? 0),
             totalPowerMW,
             majorityExisting: existingCount >= Math.max(1, clusterCount / 2),
             existingCount,
@@ -2140,7 +2191,10 @@ export class DeckGLMap {
         return {
           id: `dp-${f.properties.index}`, _kind: 'leaf' as const, lat: item.lat, lon: item.lon,
           count: 1, items: [item], region: item.country, country: item.country,
-          totalChips: item.chipCount, totalPowerMW: item.powerMW ?? 0,
+          totalChips: item.chipCount ?? 0, totalPowerMW: item.powerMW ?? 0,
+          chipUnknownCount: item.chipCount == null ? 1 : 0,
+          chipLowerBoundCount: item.chipCount != null && item.chipCountBasis === 'minimum' ? 1 : 0,
+          chipApproximateCount: item.chipCount != null && (item.chipCountBasis === 'maximum' || item.chipCountBasis === 'estimated') ? 1 : 0,
           majorityExisting: item.status === 'existing',
           existingCount: item.status === 'existing' ? 1 : 0,
           plannedCount: item.status === 'planned' ? 1 : 0,
@@ -2250,6 +2304,7 @@ export class DeckGLMap {
       layers.push(this.createEnergyPipelinesLayer());
     } else {
       this.layerCache.delete('pipelines-layer');
+      this.layerCache.delete('energy-pipelines-layer');
     }
 
     // Fuel shortage pins. One pin per active shortage placed at the country
@@ -2768,6 +2823,11 @@ export class DeckGLMap {
     const triggers = base.props.updateTriggers ?? {};
     const beforeId = (base.props as { beforeId?: string }).beforeId;
     const glyphCategory = glyphCategoryForDeckLayerId(base.id) ?? category;
+    // A marker layer that fans out shared points (datacenters, #12331) moves each badge with its marker.
+    const baseOffset = (base.props as { getPixelOffset?: unknown }).getPixelOffset;
+    const markerOffset: GlyphAccessor<[number, number]> = typeof baseOffset === 'function'
+      ? baseOffset as GlyphAccessor<[number, number]>
+      : () => (Array.isArray(baseOffset) ? baseOffset as [number, number] : [0, 0]);
     return new IconLayer({
       id: `${base.id}-category-glyph`,
       ...(beforeId ? { beforeId } : {}),
@@ -2778,11 +2838,14 @@ export class DeckGLMap {
       iconMapping: atlas.mapping,
       getSize: size,
       sizeUnits: 'pixels',
-      getPixelOffset: (d: unknown, info: unknown) => [Math.round(radiusOf(d, info) + gap), 0],
+      getPixelOffset: (d: unknown, info: unknown) => {
+        const [dx, dy] = markerOffset(d, info);
+        return [Math.round(radiusOf(d, info) + gap) + dx, dy];
+      },
       pickable: false,
       updateTriggers: {
         getPosition: triggers.getPosition,
-        getPixelOffset: [Math.round(zoom * 10), size, triggers.getRadius ?? triggers.getSize ?? null],
+        getPixelOffset: [Math.round(zoom * 10), size, triggers.getRadius ?? triggers.getSize ?? null, triggers.getPixelOffset ?? null],
       },
     });
   }
@@ -2909,7 +2972,8 @@ export class DeckGLMap {
   // for to open its drawer. Falls back to the static layer if bootstrap
   // hasn't hydrated yet (e.g. variant switch before the fetch completes).
   private createEnergyPipelinesLayer(): PathLayer {
-    const cacheKey = 'pipelines-layer';
+    const layerId = 'pipelines-layer';
+    const energyCacheKey = 'energy-pipelines-layer';
     const highlightedPipelines = this.highlightedAssets.pipeline;
     const highlightSignature = this.getSetSignature(highlightedPipelines);
 
@@ -2929,6 +2993,8 @@ export class DeckGLMap {
       points: Array<[number, number]>;
       badge: PipelinePublicBadge;
       coveredBy: number;
+      /** Route is graded low accuracy by its source; drawn fainter. */
+      approximate: boolean;
     }
 
     // Read through the shared store instead of getHydratedData directly —
@@ -2939,47 +3005,98 @@ export class DeckGLMap {
       gas: { pipelines?: Record<string, RawEntry> } | undefined;
       oil: { pipelines?: Record<string, RawEntry> } | undefined;
     };
-    const rawEntries: RawEntry[] = [
-      ...Object.values(gas?.pipelines ?? {}),
-      ...Object.values(oil?.pipelines ?? {}),
-    ];
+    const routeSet = getCachedPipelineRoutes();
 
-    // Bootstrap not hydrated yet → fall back to the static layer so the
-    // map always has some representation of the pipelines toggle.
-    if (rawEntries.length === 0) return this.createPipelinesLayer();
+    // Reuse memoized EnergyPipeline[] data whenever the registry snapshots, routeSet
+    // references, and badge-expiry window are unchanged, avoiding ~1,886-polyline
+    // flatMap, sorting, string-keyed sharedPathCoverCounts, and deck.gl GPU path
+    // re-tessellation on every buildLayers().
+    const nowMs = Date.now();
+    let data = this.cachedEnergyPipelineData;
+    const inputsUnchanged =
+      data !== null &&
+      nowMs <= this.cachedEnergyPipelineBadgeExpiryMs &&
+      gas === this.cachedEnergyPipelineGas &&
+      oil === this.cachedEnergyPipelineOil &&
+      routeSet === this.cachedEnergyPipelineRouteSet;
 
-    const pipelines = rawEntries
-      .map(raw => {
-        const id = typeof raw.id === 'string' ? raw.id : '';
-        if (!id) return null;
-        const start = raw.startPoint;
-        const end = raw.endPoint;
-        if (!start || !end || typeof start.lat !== 'number' || typeof start.lon !== 'number' ||
-            typeof end.lat !== 'number' || typeof end.lon !== 'number') return null;
-        const points: Array<[number, number]> = [[start.lon, start.lat]];
-        if (Array.isArray(raw.waypoints)) {
-          for (const wp of raw.waypoints) {
-            if (wp && typeof wp.lat === 'number' && typeof wp.lon === 'number') {
-              points.push([wp.lon, wp.lat]);
+    if (inputsUnchanged) {
+      if (!this.destroyed) {
+        this.unsubscribePipelineRoutes = ensurePipelineRoutes(this.onPipelineRoutesLoaded);
+      }
+      const cachedLayer = this.layerCache.get(energyCacheKey) as PathLayer | undefined;
+      if (cachedLayer && highlightSignature === this.lastEnergyPipelineHighlightSignature) {
+        return cachedLayer;
+      }
+    } else {
+      const rawEntries: RawEntry[] = [
+        ...excludeWholePipelineDuplicates(Object.values(gas?.pipelines ?? {})),
+        ...excludeWholePipelineDuplicates(Object.values(oil?.pipelines ?? {})),
+      ];
+
+      // Bootstrap not hydrated yet → fall back to the static layer so the
+      // map always has some representation of the pipelines toggle.
+      if (rawEntries.length === 0) {
+        this.cachedEnergyPipelineData = null;
+        this.cachedEnergyPipelineGas = null;
+        this.cachedEnergyPipelineOil = null;
+        this.cachedEnergyPipelineRouteSet = null;
+        this.cachedEnergyPipelineBadgeExpiryMs = Infinity;
+        this.layerCache.delete(energyCacheKey);
+        return this.createPipelinesLayer();
+      }
+
+      if (!this.destroyed) {
+        this.unsubscribePipelineRoutes = ensurePipelineRoutes(this.onPipelineRoutesLoaded);
+      }
+
+      let nextBadgeExpiryMs = Infinity;
+      const pipelines = rawEntries
+        .map(raw => {
+          const id = typeof raw.id === 'string' ? raw.id : '';
+          if (!id) return null;
+          const start = raw.startPoint;
+          const end = raw.endPoint;
+          if (!start || !end || typeof start.lat !== 'number' || typeof start.lon !== 'number' ||
+              typeof end.lat !== 'number' || typeof end.lon !== 'number') return null;
+          const points: Array<[number, number]> = [[start.lon, start.lat]];
+          if (Array.isArray(raw.waypoints)) {
+            for (const wp of raw.waypoints) {
+              if (wp && typeof wp.lat === 'number' && typeof wp.lon === 'number') {
+                points.push([wp.lon, wp.lat]);
+              }
             }
           }
-        }
-        points.push([end.lon, end.lat]);
-        return {
-          id,
-          name: raw.name || id,
-          operator: raw.operator || '',
-          commodityType: raw.commodityType || 'gas',
-          points,
-          badge: derivePipelinePublicBadge(raw.evidence),
-        };
-      })
-      .filter((p) => p != null);
-    pipelines.sort((a, b) => BADGE_DRAW_ORDER[a.badge] - BADGE_DRAW_ORDER[b.badge]);
-    const coverCounts = sharedPathCoverCounts(pipelines.map(p => p.points));
-    const data: EnergyPipeline[] = pipelines.map((p, i) => ({ ...p, coveredBy: coverCounts[i] ?? 0 }));
-    // Casings draw before every thin line so a widened path never covers a nearby separate pipeline.
-    data.sort((a, b) => b.coveredBy - a.coveredBy);
+          points.push([end.lon, end.lat]);
+          const badge = derivePipelinePublicBadge(raw.evidence, nowMs);
+          const expiryMs = pipelineBadgeExpiryMs(raw.evidence, badge);
+          if (expiryMs < nextBadgeExpiryMs) nextBadgeExpiryMs = expiryMs;
+          return {
+            id,
+            name: raw.name || id,
+            operator: raw.operator || '',
+            commodityType: raw.commodityType || 'gas',
+            points,
+            badge,
+          };
+        })
+        .filter((p) => p != null);
+
+      // Replace the straight start-to-end line with the pipeline's real route where one is
+      // known, and skip GEM-imported copies of curated pipelines present in this snapshot.
+      const routed = resolvePipelineRoutes(pipelines, routeSet);
+      routed.sort((a, b) => BADGE_DRAW_ORDER[a.badge] - BADGE_DRAW_ORDER[b.badge]);
+      const coverCounts = sharedPathCoverCounts(routed.map(p => p.points));
+      data = routed.map((p, i) => ({ ...p, coveredBy: coverCounts[i] ?? 0 }));
+      // Casings draw before every thin line so a widened path never covers a nearby separate pipeline.
+      data.sort((a, b) => b.coveredBy - a.coveredBy);
+
+      this.cachedEnergyPipelineGas = gas;
+      this.cachedEnergyPipelineOil = oil;
+      this.cachedEnergyPipelineRouteSet = routeSet;
+      this.cachedEnergyPipelineBadgeExpiryMs = nextBadgeExpiryMs;
+      this.cachedEnergyPipelineData = data;
+    }
 
     const HIGHLIGHT_COLOR: [number, number, number, number] = [255, 100, 100, 240];
     const badgeColor = (b: PipelinePublicBadge): [number, number, number, number] => {
@@ -2994,10 +3111,10 @@ export class DeckGLMap {
     };
 
     const layer = new PathLayer<EnergyPipeline>({
-      id: cacheKey,
-      data,
+      id: layerId,
+      data: data!,
       getPath: d => d.points,
-      getColor: d => highlightedPipelines.has(d.id) ? HIGHLIGHT_COLOR : badgeColor(d.badge),
+      getColor: d => resolvePipelineSegmentColor(d.id, highlightedPipelines, badgeColor(d.badge), d.approximate, HIGHLIGHT_COLOR),
       getWidth: d => {
         const base = highlightedPipelines.has(d.id) ? 4 : (d.badge === 'offline' || d.badge === 'disputed') ? 3 : 2;
         return base + d.coveredBy * SHARED_PATH_CASING_PX;
@@ -3005,8 +3122,7 @@ export class DeckGLMap {
       widthUnits: 'pixels',
       pickable: true,
       // updateTriggers make DeckGL recompute per-path getColor/getWidth
-      // when the highlight set changes; without this, flashAssets() /
-      // highlightAssets() would have no visible effect on the energy layer.
+      // when the highlight set changes without re-tessellating the stable `data` array.
       updateTriggers: {
         getColor: highlightSignature,
         getWidth: highlightSignature,
@@ -3028,11 +3144,11 @@ export class DeckGLMap {
       }),
     });
 
-    // Intentionally NOT caching this layer: the underlying registries can
-    // update via setCachedPipelineRegistries() when the panel's RPC lands,
-    // and cached layers keyed only on highlightSignature would serve stale
-    // data. With ~25 critical-asset pipelines, rebuild cost per render is
-    // trivial (far cheaper than a stale-data UI bug).
+    // Cached under a dedicated key (separate from createPipelinesLayer's static fallback)
+    // and invalidated whenever gas/oil registry snapshots, routeSet, or highlightSignature
+    // change — and automatically dropped by layerCache.clear() on Deck restart or destroy.
+    this.lastEnergyPipelineHighlightSignature = highlightSignature;
+    this.layerCache.set(energyCacheKey, layer);
     return layer;
   }
 
@@ -3781,12 +3897,14 @@ export class DeckGLMap {
     // highlight-dependent attributes.
     const data = this.getActiveDatacenters();
     const highlightSignature = this.getSetSignature(highlightedDC);
+    const stackOffsets = this.getDatacenterStackOffsets();
 
     // Datacenters: SQUARE icons - purple color, semi-transparent for layering
     return new IconLayer({
       id: 'datacenters-layer',
       data,
       getPosition: (d) => [d.lon, d.lat],
+      getPixelOffset: (d) => stackOffsets.get(d.id) ?? [0, 0],
       getIcon: () => 'square',
       iconAtlas: markerIcon('square'),
       iconMapping: DATACENTER_ICON_MAPPING,
@@ -6187,6 +6305,9 @@ export class DeckGLMap {
             country: cluster.country,
             count: cluster.count,
             totalChips: cluster.totalChips,
+            chipUnknownCount: cluster.chipUnknownCount,
+            chipLowerBoundCount: cluster.chipLowerBoundCount,
+            chipApproximateCount: cluster.chipApproximateCount,
             totalPowerMW: cluster.totalPowerMW,
             existingCount: cluster.existingCount,
             plannedCount: cluster.plannedCount,
@@ -9725,6 +9846,13 @@ export class DeckGLMap {
     this._unsubscribeEntitlement = null;
     this.stopViewportResume?.();
     this.stopViewportResume = null;
+    this.unsubscribePipelineRoutes?.();
+    this.unsubscribePipelineRoutes = null;
+    this.cachedEnergyPipelineData = null;
+    this.cachedEnergyPipelineGas = null;
+    this.cachedEnergyPipelineOil = null;
+    this.cachedEnergyPipelineRouteSet = null;
+    this.cachedEnergyPipelineBadgeExpiryMs = Infinity;
     window.removeEventListener('theme-changed', this.handleThemeChange);
     window.removeEventListener('map-theme-changed', this.handleMapThemeChange);
     this.tradeReducedMotionMedia?.removeEventListener('change', this.handleTradeMotionPreferenceChange);
@@ -9769,6 +9897,7 @@ export class DeckGLMap {
     this.layerCache.clear();
     this.activeNuclearFacilities = null;
     this.activeDatacenters = null;
+    this.datacenterStackOffsets = null;
 
     this.distanceControl?.destroy();
     this.distanceControl = null;

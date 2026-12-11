@@ -361,6 +361,14 @@ export default defineSchema({
     .index("by_country", ["country"])
     .index("by_user_country", ["userId", "country"]),
 
+  // Per-user followed horizontal intelligence beats (free = 1, Pro = all 6).
+  // One row per account keeps cap enforcement atomic without extra lock tables.
+  followedBeats: defineTable({
+    userId: v.string(),
+    beats: v.array(v.string()),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]),
+
   // Aggregate-counter table for `countFollowers`. One row per country, kept
   // in lockstep with `followedCountries` row inserts/deletes by the
   // followCountry/unfollowCountry/mergeAnonymousLocal mutations (atomic
@@ -444,6 +452,13 @@ export default defineSchema({
     // Chat that sent `/start <token>` and was asked to confirm. The token
     // binds only when that same chat presses Confirm.
     pendingChatId: v.optional(v.string()),
+    // Chat to which the confirmation prompt was confirmed delivered, so
+    // duplicate `/start` webhooks skip re-prompting while failed Telegram
+    // sends can still retry.
+    promptSentChatId: v.optional(v.string()),
+    // In-flight claim timestamp while a Telegram confirmation prompt is being
+    // sent, preventing overlapping `/start` webhooks from sending two prompts.
+    promptClaimedAt: v.optional(v.number()),
   })
     .index("by_token", ["token"])
     .index("by_expiresAt", ["expiresAt"])
@@ -1054,6 +1069,44 @@ export default defineSchema({
     sentAt: v.number(),
   }).index("by_sub_step_episode", ["dodoSubscriptionId", "step", "episodeAt"]),
 
+  // Pending dunning/winback email payloads persisted before sending so retries
+  // (after a crash or across UTC midnight / Clerk lookup blips) replay the exact
+  // same body and recipients under the same Resend Idempotency-Key. Cleared
+  // atomically when `recordDunningStepSent` commits.
+  dunningEmailPayloads: defineTable({
+    userId: v.string(),
+    dodoSubscriptionId: v.string(),
+    step: v.union(
+      v.literal("dunning_day0"),
+      v.literal("dunning_day3"),
+      v.literal("dunning_day6"),
+      v.literal("dunning_day7"),
+      v.literal("dunning_day10"),
+      v.literal("dunning_day14"),
+      v.literal("dunning_day18"),
+      v.literal("dunning_day21"),
+      v.literal("dunning_day25"),
+      v.literal("winback_day30"),
+      v.literal("cancellation_confirm"),
+    ),
+    episodeAt: v.number(),
+    idempotencyKey: v.string(),
+    to: v.string(),
+    cc: v.optional(v.array(v.string())),
+    from: v.optional(v.string()),
+    replyTo: v.optional(v.string()),
+    subject: v.string(),
+    html: v.string(),
+    headers: v.optional(v.record(v.string(), v.string())),
+    purpose: v.union(v.literal("transactional"), v.literal("marketing")),
+    generation: v.number(),
+    createdAt: v.number(),
+    lastAttemptAt: v.number(),
+  })
+    .index("by_sub_step_episode", ["dodoSubscriptionId", "step", "episodeAt"])
+    .index("by_userId", ["userId"])
+    .index("by_lastAttemptAt", ["lastAttemptAt"]),
+
   entitlements: defineTable({
     userId: v.string(),
     planKey: v.string(),
@@ -1362,7 +1415,7 @@ export default defineSchema({
     userId: v.string(),
     startedAt: v.number(),
     endsAt: v.number(),
-    source: v.union(v.literal("d0"), v.literal("s0"), v.literal("settings")),
+    source: v.union(v.literal("d0"), v.literal("s0"), v.literal("settings"), v.literal("soft_wall")),
     provisionedRuleId: v.optional(v.id("alertRules")),
     // Set when the trial switched an existing "full" rule to the daily digest:
     // the rule's own delivery fields before the switch, written back at
@@ -1403,6 +1456,7 @@ export default defineSchema({
       v.union(
         v.literal("trial_started"),
         v.literal("country_followed"),
+        v.literal("beat_followed"),
         v.literal("dismissed"),
       ),
     ),
@@ -1556,6 +1610,9 @@ export default defineSchema({
     mcpTokenIds: v.optional(v.array(v.string())),
     redisClearedAt: v.optional(v.number()),
     clerkDeletedAt: v.optional(v.number()),
+    // Resend contact for the verified account email deleted (#12311). Absent
+    // when the deletion had no verified address (webhook path).
+    resendContactDeletedAt: v.optional(v.number()),
     fenceAppliedAt: v.optional(v.number()),
     // Set when the email-keyed step ran with no verified proof of the account
     // email — the webhook path never has one, because Clerk deleted the user
@@ -1578,6 +1635,16 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_userIdHash", ["userIdHash"])
     .index("by_status_updatedAt", ["status", "updatedAt"]),
+
+  // Ephemeral queue holding normalized emails for scheduled Resend contact
+  // deletes (waitlist erasure and broadcast-race compensation) so plaintext
+  // addresses do not sit in Convex's 7-day `_scheduled_functions` log (#12311).
+  // Each row is deleted immediately once `deleteResendContactForErasure` succeeds.
+  pendingResendContactDeletes: defineTable({
+    normalizedEmail: v.string(),
+    source: v.string(),
+    createdAt: v.number(),
+  }),
 
   webhookEvents: defineTable({
     webhookId: v.string(),
@@ -1795,7 +1862,8 @@ export default defineSchema({
     occurredAt: v.number(),
   })
     .index("by_occurredAt", ["occurredAt"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_sessionId", ["sessionId"]),
 
   // Checkout recovery send ledger (#4815): one row per recovery email for one
   // unfinished-checkout episode. `episodeAt` is the first checkout session of
@@ -2468,6 +2536,9 @@ export default defineSchema({
       v.literal("unsubscribe"),
     ),
     suppressedAt: v.number(),
+    // Preserved across upgrades to stronger delivery blocks (bounce/complaint/manual)
+    // so GDPR account exports still accurately report broadcast opt-out (#12311).
+    unsubscribedAt: v.optional(v.number()),
     source: v.optional(v.string()),
   }).index("by_normalized_email", ["normalizedEmail"]),
 

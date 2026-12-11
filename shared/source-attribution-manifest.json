@@ -2075,8 +2075,8 @@
       "provider": "U.S. Bureau of Economic Analysis (BEA)",
       "kind": "structured",
       "observed": true,
-      "license": "U.S. government public-domain release schedule",
-      "attribution": "U.S. Bureau of Economic Analysis news release schedule.",
+      "license": "U.S. government public-domain data",
+      "attribution": "U.S. Bureau of Economic Analysis news release schedule and GDP vintage history.",
       "status": "reviewed",
       "references": [
         {
@@ -4314,6 +4314,20 @@
         },
         {
           "path": "scripts/seed-wb-external-debt.mjs"
+        }
+      ]
+    },
+    {
+      "host": "databreaches.net",
+      "provider": "databreaches.net",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit databreaches.net and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
         }
       ]
     },
@@ -7648,6 +7662,20 @@
       "references": [
         {
           "path": "scripts/shared/news-catalog.json"
+        }
+      ]
+    },
+    {
+      "host": "interactives.cnas.org",
+      "provider": "interactives.cnas.org",
+      "kind": "structured",
+      "observed": true,
+      "license": "All rights reserved (CNAS site footer and Sovereign AI Index methodology memo v2.0, read 2026-12-11; no open data licence); the AI datacenter layer stores only facts (project names, sites, accelerator counts, power, sponsors, budgets), cites the primary source CNAS lists for each row, and copies no CNAS prose",
+      "attribution": "Credit the CNAS Sovereign AI Index and link to https://interactives.cnas.org/reports/sovereign-ai-index/; coordinates are geocoded from its location text.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "src/components/datacenter-popup-format.ts"
         }
       ]
     },
@@ -14594,6 +14622,20 @@
       ]
     },
     {
+      "host": "therecord.media",
+      "provider": "therecord.media",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit therecord.media and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
+        }
+      ]
+    },
+    {
       "host": "thescoop.co",
       "provider": "thescoop.co",
       "kind": "feed",
@@ -16805,6 +16847,20 @@
       ]
     },
     {
+      "host": "www.bleepingcomputer.com",
+      "provider": "www.bleepingcomputer.com",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit www.bleepingcomputer.com and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
+        }
+      ]
+    },
+    {
       "host": "www.bloomberg.com",
       "provider": "Bloomberg",
       "kind": "feed",
@@ -17459,6 +17515,20 @@
       "observed": true,
       "license": "Provider terms for this feed publisher; verify before redistribution",
       "attribution": "Credit www.cumhuriyet.com.tr and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
+        }
+      ]
+    },
+    {
+      "host": "www.cyber.gov.au",
+      "provider": "www.cyber.gov.au",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit www.cyber.gov.au and link to the original feed publisher.",
       "status": "terms-review",
       "references": [
         {
@@ -18749,6 +18819,9 @@
       "attribution": "Credit www.gov.br and link to the original upstream API/dataset.",
       "status": "terms-review",
       "references": [
+        {
+          "path": "scripts/_regional-energy-source.mjs"
+        },
         {
           "path": "scripts/seed-fuel-prices.mjs"
         },
@@ -23219,6 +23292,9 @@
         },
         {
           "path": "scripts/seo-indexnow-submit.mjs"
+        },
+        {
+          "path": "scripts/shared/rss-host-headers.cjs"
         },
         {
           "path": "scripts/syndication-candidates.mjs"

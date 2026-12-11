@@ -906,16 +906,24 @@ function maskEmail(email: string): string {
   return `${local.slice(0, Math.min(2, local.length))}***${email.slice(at)}`;
 }
 
-async function telegramBotCall(botToken: string, method: string, body: Record<string, unknown>): Promise<void> {
+async function telegramBotCall(botToken: string, method: string, body: Record<string, unknown>): Promise<boolean> {
   // Awaited because HTTP actions end when the handler returns.
-  await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "worldmonitor-convex/1.0" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  }).catch((err: unknown) => {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "worldmonitor-convex/1.0" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      console.error(`[telegram-webhook] ${method} returned HTTP ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err: unknown) {
     console.error(`[telegram-webhook] ${method} failed:`, err);
-  });
+    return false;
+  }
 }
 
 http.route({
@@ -1026,7 +1034,7 @@ http.route({
       chatId,
     });
 
-    if (staged.ok && staged.userId && botToken) {
+    if (staged.ok && staged.userId && !staged.alreadyPrompted && botToken) {
       let accountEmail: string | undefined;
       try {
         accountEmail = await lookupVerifiedAccountEmail(staged.userId, { allowMissingUser: true });
@@ -1034,7 +1042,7 @@ http.route({
         accountEmail = undefined;
       }
       const account = accountEmail ? `the WorldMonitor account ${maskEmail(accountEmail)}` : "a WorldMonitor account";
-      await telegramBotCall(botToken, "sendMessage", {
+      const sent = await telegramBotCall(botToken, "sendMessage", {
         chat_id: chatId,
         text:
           `Connect this chat to ${account}?\n\n` +
@@ -1044,6 +1052,18 @@ http.route({
           inline_keyboard: [[{ text: "Confirm", callback_data: `wmpair:${match[1]}` }]],
         },
       });
+      if (sent) {
+        await ctx.runMutation(internal.notificationChannels.markPairingPromptSent, {
+          token: match[1],
+          chatId,
+        });
+      } else if (staged.claimedAt != null) {
+        await ctx.runMutation(internal.notificationChannels.releasePairingPromptClaim, {
+          token: match[1],
+          chatId,
+          claimedAt: staged.claimedAt,
+        });
+      }
     }
 
     return new Response("OK", { status: 200 });
@@ -1817,9 +1837,32 @@ http.route({
     const unauthorized = await authorizeTenantRelay(request, ["delivery"]);
     if (unauthorized) return unauthorized;
     const enabled = new URL(request.url).searchParams.get("enabled") !== "false";
-    const rules = await collectPages((cursor) =>
-      ctx.runQuery((internal as any).alertRules.getByEnabled, { enabled, cursor }));
-    return new Response(JSON.stringify(rules), {
+    const [rules, beatRows] = await Promise.all([
+      collectPages((cursor) =>
+        ctx.runQuery((internal as any).alertRules.getByEnabled, { enabled, cursor })),
+      collectPages((cursor) =>
+        ctx.runQuery((internal as any).followedBeats.listAllFollowedBeats, { cursor })),
+    ]);
+    const beatsByUser = new Map<string, string[]>();
+    for (const row of beatRows as Array<{ userId: string; beats: string[] }>) {
+      if (!row.userId || !Array.isArray(row.beats) || row.beats.length === 0) continue;
+      const existing = beatsByUser.get(row.userId);
+      if (existing) {
+        for (const b of row.beats) {
+          if (!existing.includes(b)) existing.push(b);
+        }
+      } else {
+        beatsByUser.set(row.userId, [...row.beats]);
+      }
+    }
+    const enriched = (rules as Array<Record<string, unknown>>).map((rule) => {
+      const uid = typeof rule.userId === "string" ? rule.userId : "";
+      const userBeats = uid ? beatsByUser.get(uid) : undefined;
+      return userBeats && userBeats.length > 0
+        ? { ...rule, followedBeats: userBeats }
+        : rule;
+    });
+    return new Response(JSON.stringify(enriched), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
@@ -1909,6 +1952,40 @@ http.route({
       { userId: body.userId },
     );
     return new Response(JSON.stringify({ countries }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+http.route({
+  path: "/relay/followed-beats",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const unauthorized = await authorizeTenantRelay(request, ["gateway", "delivery"]);
+    if (unauthorized) return unauthorized;
+    const body = await parseJsonObjectBody<{ userId?: unknown }>(request);
+    if (!body) {
+      return new Response(JSON.stringify({ error: "INVALID_JSON" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (
+      typeof body.userId !== "string" ||
+      body.userId.length === 0 ||
+      body.userId.length > 256
+    ) {
+      return new Response(JSON.stringify({ error: "userId required" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const beats = await ctx.runQuery(
+      internal.followedBeats.getFollowedBeatsForUser,
+      { userId: body.userId },
+    );
+    return new Response(JSON.stringify({ beats }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

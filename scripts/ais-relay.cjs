@@ -95,6 +95,7 @@ const {
   poolClassifiedDayKey,
   poolClassifiedField,
 } = require('./lib/digest-stale-gate.cjs');
+const labelPool = require('./lib/label-pool.cjs');
 const { newsStoryKey, newsAlertClaimKey, newsStoryKeyLoadError, newsPublisherCoverageKey, newsPublisherReprintsKey, classifyCacheIdentity, reachesRealtimeRules, reachesLocalRules, NEWS_STORY_DEDUP_TTL_SECONDS } = require('./lib/news-story-key.cjs');
 if (newsStoryKeyLoadError()) {
   // Alerts still publish, on the exact-title identity; a repeated headline can alert twice.
@@ -230,13 +231,9 @@ const RSS_ALLOWED_DOMAINS = new Set(requireShared('rss-allowed-domains.cjs'));
 const rssGuardedLookup = createGuardedLookup();
 const RSS_ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 const RSS_MAX_BODY_BYTES = 5 * 1024 * 1024;
-// Extra request headers for hosts whose edge stalls the default set.
-// Smartraveller's Akamai edge stalls a request that claims to be Chrome
-// without Chrome's Sec-Fetch-Mode header (read ETIMEDOUT from Railway since
-// 2026-12-04); with `Sec-Fetch-Mode: cors` it answers 200 in under a second.
-const RSS_HOST_EXTRA_HEADERS = new Map([
-  ['www.smartraveller.gov.au', { 'Sec-Fetch-Mode': 'cors' }],
-]);
+// Extra request headers for hosts whose edge refuses the default set. The
+// feed validator applies the same table (#12339).
+const { rssHostExtraHeaders } = require('./shared/rss-host-headers.cjs');
 const { COMPARE_AND_DELETE_SCRIPT } = requireShared('compare-and-delete-script.cjs');
 
 // Log effective heap limit at startup (verifies NODE_OPTIONS=--max-old-space-size is active)
@@ -5825,6 +5822,35 @@ function recordAlertLatency(latency, { severity, importanceScore, variant, sourc
   ]).catch(() => {});
 }
 
+// #12282: an edition's local-language headlines, labelled for that edition
+// only. Off the exclusive queue: its keys never meet the alert pass's, so a
+// fresh English build is not kept waiting. Never alerts, and stays out of the
+// threat summary and seed-meta:classify.
+const labelPoolRecent = new Map();
+// The last edition has no wait after it; its pass gets this long to start calls.
+const LABEL_POOL_TAIL_BUDGET_MS = 60_000;
+async function runLabelEditionPools(variant, deadlineAt) {
+  try {
+    const stats = await labelPool.labelLanguagePools(variant, {
+      pipeline: (commands) => upstashPipeline(commands),
+      classify: (titles) => classifyFetchLlm(titles),
+      isValidLabel: (level, category) => CLASSIFY_VALID_LEVELS.includes(level) && CLASSIFY_VALID_CATEGORIES.includes(category),
+      classifyKey: classifyCacheKey,
+      batchSize: CLASSIFY_BATCH_SIZE,
+      cacheTtl: CLASSIFY_CACHE_TTL,
+      recent: labelPoolRecent,
+      deadlineAt,
+    });
+    if (stats.pooled > 0) {
+      console.log(`[Classify] ${variant} label pools: ${stats.pooled} pooled, ${stats.asked} asked, ${stats.labelled} labelled, ${stats.skipped} skipped, ${stats.deferred} deferred, ${stats.failed} failed calls`);
+    }
+  } catch (e) {
+    console.warn(`[Classify] ${variant} label pools error:`, e?.message || e);
+  }
+}
+
+const labelEditionPools = labelPool.createLabelPoolRunner(runLabelEditionPools);
+
 // Embedding and model checks per classify cycle, so a story that floods every
 // feed cannot add minutes. A copy left unchecked gets no boost.
 const CROSS_WORDING_MAX_CHECKS = 8;
@@ -6374,7 +6400,11 @@ async function seedClassify() {
     const mergedByCountry = {};
     const seenTitles = new Set();
     for (let v = 0; v < CLASSIFY_VARIANTS.length; v++) {
-      if (v > 0) await new Promise((r) => setTimeout(r, CLASSIFY_VARIANT_STAGGER_MS));
+      // The previous edition's label pools use the wait before the next one.
+      if (v > 0) {
+        labelEditionPools(CLASSIFY_VARIANTS[v - 1], Date.now() + CLASSIFY_VARIANT_STAGGER_MS);
+        await new Promise((r) => setTimeout(r, CLASSIFY_VARIANT_STAGGER_MS));
+      }
       try {
         const stats = await runClassifyExclusive(() => seedClassifyForVariant(CLASSIFY_VARIANTS[v], seenTitles));
         noteClassifiedDigestBuild(CLASSIFY_VARIANTS[v], stats.digestBuildAt);
@@ -6399,6 +6429,7 @@ async function seedClassify() {
       }
     }
 
+    labelEditionPools(CLASSIFY_VARIANTS[CLASSIFY_VARIANTS.length - 1], Date.now() + LABEL_POOL_TAIL_BUDGET_MS);
     await writeCrossWordingHealth();
 
     if (!shouldWriteClassifySeedMeta({ fetchOk, fetchFailed })) {
@@ -14058,8 +14089,28 @@ function getCorsOrigin(req) {
 // handler) would otherwise be an unhandled rejection, which exits the relay on
 // Node 24 and takes every route and the AIS stream down with it. Route handlers
 // are dispatched with `return` so this one catch covers them.
-const server = http.createServer((req, res) => handleRelayRequest(req, res)
-  .catch((err) => handleRelayRequestFailure(res, err)));
+const server = http.createServer((req, res) => {
+  defaultErrorsToNoStore(res);
+  return handleRelayRequest(req, res).catch((err) => handleRelayRequestFailure(res, err));
+});
+
+// Cloudflare stamps its zone browser TTL on a response with no Cache-Control,
+// so a bare 401/403/429 sat in the caller's browser for 30 minutes. Error
+// responses are written from dozens of places, so the default lives here: an
+// error is uncacheable unless the route sets its own policy.
+function defaultErrorsToNoStore(res) {
+  const writeHead = res.writeHead;
+  res.writeHead = function writeHeadWithErrorDefault(statusCode, ...rest) {
+    const headers = rest[rest.length - 1];
+    const declared = this.hasHeader('cache-control')
+      || (Array.isArray(headers)
+        ? headers.some((entry, idx) => idx % 2 === 0 && String(entry).toLowerCase() === 'cache-control')
+        : Boolean(headers && typeof headers === 'object'
+          && Object.keys(headers).some((name) => name.toLowerCase() === 'cache-control')));
+    if (statusCode >= 400 && !declared) this.setHeader('Cache-Control', 'no-store');
+    return writeHead.call(this, statusCode, ...rest);
+  };
+}
 
 function handleRelayRequestFailure(res, err) {
   console.error('[Relay] request handler failed:', err?.name || 'Error', err?.message || '');
@@ -14835,7 +14886,7 @@ async function handleRelayRequest(req, res) {
             // gzip only: the body handler below decodes gzip and deflate, and
             // gzip is the one every server that compresses supports.
             'Accept-Encoding': 'gzip',
-            ...RSS_HOST_EXTRA_HEADERS.get(new URL(url).hostname),
+            ...rssHostExtraHeaders(new URL(url).hostname),
             ...conditionalHeaders,
           },
           timeout: 15000,
