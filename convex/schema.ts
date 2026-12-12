@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { deliveryAttemptValidator, deliveryFailureValidator } from "./lib/notificationDelivery";
+import { weeklyCountryEmailPayloadValidator } from "./lib/notificationEmail";
 import {
   agentFeedbackKindValidator,
   agentFeedbackStatusValidator,
@@ -237,6 +238,29 @@ export default defineSchema({
         deliveryAttempt: deliveryAttemptValidator,
         linkedAt: v.number(),
       }),
+      // Notion public OAuth channel: encrypted OAuth access/refresh tokens plus
+      // the selected destination page or data source and write mode.
+      v.object({
+        userId: v.string(),
+        channelType: v.literal("notion"),
+        tokenEnvelope: v.string(),
+        refreshTokenEnvelope: v.optional(v.string()),
+        tokenExpiresAt: v.optional(v.number()),
+        verified: v.boolean(),
+        deliveryFailure: deliveryFailureValidator,
+        deliveryAttempt: deliveryAttemptValidator,
+        linkedAt: v.number(),
+        notionWorkspaceName: v.optional(v.string()),
+        notionWorkspaceId: v.optional(v.string()),
+        notionBotId: v.optional(v.string()),
+        notionTargetId: v.optional(v.string()),
+        notionTargetType: v.optional(v.union(v.literal("page"), v.literal("data_source"))),
+        notionTargetTitle: v.optional(v.string()),
+        notionTitleProperty: v.optional(v.string()),
+        notionWriteMode: v.optional(v.union(v.literal("create_page"), v.literal("update_latest_brief"))),
+        notionLatestBriefPageId: v.optional(v.string()),
+        notionTargetGeneration: v.optional(v.number()),
+      }),
       v.object({
         userId: v.string(),
         channelType: v.literal("webhook"),
@@ -356,6 +380,17 @@ export default defineSchema({
     userId: v.string(),
     country: v.string(),
     addedAt: v.number(),
+    weeklyEmail: v.optional(v.object({
+      dueAt: v.number(),
+      timerId: v.id("_scheduled_functions"),
+      delivery: v.optional(v.object({
+        attempt: v.number(),
+        periodEnd: v.number(),
+        retryUntil: v.number(),
+        sendJobId: v.id("_scheduled_functions"),
+        payload: v.optional(weeklyCountryEmailPayloadValidator),
+      })),
+    })),
   })
     .index("by_user", ["userId"])
     .index("by_country", ["country"])

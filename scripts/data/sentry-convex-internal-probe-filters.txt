@@ -256,8 +256,13 @@
 *Could not find public function for 'followedCountries:_dedupeShards'*
 *Could not find public function for 'followedCountries:_seedCountryLocks'*
 *Could not find public function for 'followedCountries:_seedShards'*
+*Could not find public function for 'followedCountries:finishWeeklyCountryEmail'*
+*Could not find public function for 'followedCountries:getWeeklyCountryEmailFollow'*
 *Could not find public function for 'followedCountries:internalListFollowedForUser'*
 *Could not find public function for 'followedCountries:listFollowersPage'*
+*Could not find public function for 'followedCountries:queueWeeklyCountryEmail'*
+*Could not find public function for 'followedCountries:sendWeeklyCountryEmail'*
+*Could not find public function for 'followedCountries:storeWeeklyCountryEmailPayload'*
 *Could not find public function for 'intelHistory:_seedAppendLock'*
 *Could not find public function for 'intelHistory:append'*
 *Could not find public function for 'intelHistory:embeddingModelInventory'*
@@ -293,6 +298,7 @@
 *Could not find public function for 'investigations:upsertCandidate'*
 *Could not find public function for 'investigations:upsertSensor'*
 *Could not find public function for 'investigations:voteInvestigation'*
+*Could not find public function for 'lifecycle/readout:getAlertedHoldoutLeakAt'*
 *Could not find public function for 'lifecycle/readout:getLifecycleEnrollmentBounds'*
 *Could not find public function for 'lifecycle/readout:getLifecycleExperimentReadout'*
 *Could not find public function for 'lifecycle/readout:getWeeklyReadoutState'*
@@ -330,9 +336,12 @@
 *Could not find public function for 'notificationChannels:setChannel'*
 *Could not find public function for 'notificationChannels:setChannelForUser'*
 *Could not find public function for 'notificationChannels:setDiscordOAuthChannelForUser'*
+*Could not find public function for 'notificationChannels:setNotionOAuthChannelForUser'*
 *Could not find public function for 'notificationChannels:setSlackOAuthChannelForUser'*
 *Could not find public function for 'notificationChannels:setWebPushChannelForUser'*
 *Could not find public function for 'notificationChannels:stagePairingToken'*
+*Could not find public function for 'notificationChannels:updateNotionConfigForUser'*
+*Could not find public function for 'notificationChannels:updateNotionDeliveryStateForUser'*
 *Could not find public function for 'payments/backfillCustomerNormalizedEmail:backfill'*
 *Could not find public function for 'payments/backfillCustomerNormalizedEmail:countPending'*
 *Could not find public function for 'payments/billing:admitProBusinessUpgrade'*

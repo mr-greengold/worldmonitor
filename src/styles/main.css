@@ -29819,6 +29819,21 @@ body.map-width-resizing {
   z-index: 10050;
 }
 
+.update-toast.wm-follow-confirm-toast {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "message dismiss"
+    "action action";
+  align-items: start;
+  row-gap: 8px;
+  width: min(340px, calc(100vw - 32px));
+}
+
+.wm-follow-confirm-toast .update-toast-body { grid-area: message; }
+.wm-follow-confirm-toast .update-toast-dismiss { grid-area: dismiss; }
+.wm-follow-confirm-toast .update-toast-action { grid-area: action; justify-self: start; max-width: 100%; }
+
 .cdp-follow-capture-bar {
   display: flex;
   align-items: center;
@@ -31930,6 +31945,26 @@ body.map-width-resizing {
 .us-notif-discord-oauth:hover {
   background: #4752c4;
   border-color: #4752c4;
+}
+
+/* Notion OAuth button */
+.us-notif-notion-oauth {
+  display: inline-flex;
+  align-items: center;
+  background: var(--overlay-subtle);
+  border: 1px solid var(--settings-border-strong, var(--border-strong));
+  color: var(--settings-text, var(--text));
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: calc(var(--fs-md) * var(--wm-panel-effective-scale, 1));
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.us-notif-notion-oauth:hover {
+  background: var(--overlay-medium);
+  border-color: var(--settings-text-secondary, var(--text-dim));
 }
 
 /* Manage in Slack link */
