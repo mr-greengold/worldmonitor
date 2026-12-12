@@ -955,6 +955,9 @@ export class App {
     if (shouldPrime('x-intel')) {
       primeTask('x-intel', () => this.dataLoader.loadXIntel());
     }
+    if (shouldPrime('ukraine-sirens')) {
+      primeTask('ukraine-sirens', () => this.dataLoader.loadUkraineAlerts());
+    }
     if (shouldPrime('gulf-economies')) {
       const panel = this.state.panels['gulf-economies'] as GulfEconomiesPanel | undefined;
       if (panel) primeTask('gulf-economies', () => panel.fetchData());
@@ -1924,6 +1927,8 @@ export class App {
       updateMonitorResults: () => this.dataLoader.updateMonitorResults(),
       loadSecurityAdvisories: () => this.dataLoader.loadSecurityAdvisories(),
       loadTelegramIntel: () => this.dataLoader.loadTelegramIntel(),
+      loadUkraineAlerts: () => this.dataLoader.loadUkraineAlerts(),
+      stopUkraineAlerts: () => this.dataLoader.stopUkraineAlerts(),
       applyMapLayerChange: (layer, enabled, source) => this.eventHandlers.applyMapLayerChange(layer, enabled, source),
       setPanelEnabled: (panelId, enabled) => this.eventHandlers.setPanelEnabledById(panelId, enabled),
       syncUrlState: () => this.eventHandlers.syncUrlStateIfStarted(),
@@ -4272,6 +4277,13 @@ export class App {
       (signal) => this.dataLoader.loadUkmtoIncidents(signal),
       60_000,
       () => (SITE_VARIANT === 'full' && this.state.mapLayers.ais) || this.state.panelSettings['ukmto-incidents']?.enabled === true,
+    );
+
+    this.refreshScheduler.scheduleRefresh(
+      'cyberIncidents',
+      (signal) => this.dataLoader.loadCyberIncidents(signal),
+      REFRESH_INTERVALS.cyberIncidents,
+      () => this.state.mapLayers.cyberIncidents === true,
     );
 
     this.refreshScheduler.scheduleRefresh(

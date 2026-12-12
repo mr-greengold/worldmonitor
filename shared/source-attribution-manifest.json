@@ -1372,6 +1372,20 @@
       ]
     },
     {
+      "host": "api.ioda.inetintel.cc.gatech.edu",
+      "provider": "IODA (Georgia Tech)",
+      "kind": "structured",
+      "observed": true,
+      "license": "Commercial display and API/MCP redistribution permitted in writing by Georgia Tech Research Corporation, 2026-12-12 (#12367).",
+      "attribution": "IODA, Internet Intelligence Lab, Georgia Tech. https://ioda.inetintel.cc.gatech.edu/",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/lib/ioda-connectivity.mjs"
+        }
+      ]
+    },
+    {
       "host": "api.mercadopublico.cl",
       "provider": "api.mercadopublico.cl",
       "kind": "structured",
@@ -2612,6 +2626,20 @@
       "references": [
         {
           "path": "scripts/seed-security-advisories.mjs"
+        }
+      ]
+    },
+    {
+      "host": "bdm.insee.fr",
+      "provider": "Insee",
+      "kind": "structured",
+      "observed": true,
+      "license": "French Open Licence 2.0 (Insee reuse terms, reviewed 2026-12-11)",
+      "attribution": "Credit Insee, link the BDM IPC-PM-2015 data and identify the last publisher update when known.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/lib/food-prices-adapters/insee.mjs"
         }
       ]
     },
@@ -4794,6 +4822,26 @@
       ]
     },
     {
+      "host": "doi.org",
+      "provider": "doi.org",
+      "kind": "structured",
+      "observed": true,
+      "license": "Excluded: first-party, control-plane, UI, or rendering transport",
+      "attribution": "Excluded from the external-provider count: not an ingested upstream dataset.",
+      "status": "excluded",
+      "references": [
+        {
+          "path": "scripts/build-data-centers.mjs"
+        },
+        {
+          "path": "scripts/source-attribution.mjs"
+        },
+        {
+          "path": "src/services/all-data-centers.ts"
+        }
+      ]
+    },
+    {
       "host": "dominicanewsonline.com",
       "provider": "dominicanewsonline.com",
       "kind": "feed",
@@ -5548,6 +5596,20 @@
       "references": [
         {
           "path": "scripts/_global-tender-feeds.mjs"
+        }
+      ]
+    },
+    {
+      "host": "epoch.ai",
+      "provider": "epoch.ai",
+      "kind": "structured",
+      "observed": true,
+      "license": "CC-BY-4.0 (Epoch AI GPU Clusters and AI Data Centers downloads, README read 2026-12-11)",
+      "attribution": "Credit Epoch AI and link to https://epoch.ai/data/gpu-clusters (dc- rows) or https://epoch.ai/data/ai-data-centers (edc- rows); coordinates are geocoded from Epoch addresses with OpenStreetMap Nominatim.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "src/components/datacenter-popup-format.ts"
         }
       ]
     },
@@ -11570,6 +11632,20 @@
       ]
     },
     {
+      "host": "qlever.dev",
+      "provider": "OpenStreetMap (via QLever)",
+      "kind": "structured",
+      "observed": true,
+      "license": "ODbL 1.0; credit \"© OpenStreetMap contributors\" and link https://www.openstreetmap.org/copyright",
+      "attribution": "© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). Data centre extract queried through the QLever OpenStreetMap planet endpoint.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/build-data-centers.mjs"
+        }
+      ]
+    },
+    {
       "host": "query.sse.com.cn",
       "provider": "query.sse.com.cn",
       "kind": "structured",
@@ -12173,6 +12249,20 @@
       ]
     },
     {
+      "host": "rss.unian.net",
+      "provider": "rss.unian.net",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit rss.unian.net and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
+        }
+      ]
+    },
+    {
       "host": "rstp.st",
       "provider": "rstp.st",
       "kind": "feed",
@@ -12439,6 +12529,20 @@
       ]
     },
     {
+      "host": "sanctionslist.fcdo.gov.uk",
+      "provider": "UK FCDO (UK Sanctions List)",
+      "kind": "structured",
+      "observed": true,
+      "license": "UK Crown copyright / OGL v3.0; verify before redistribution.",
+      "attribution": "UK FCDO Sanctions List; https://sanctionslist.fcdo.gov.uk/docs/UK-Sanctions-List.xml",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/_uk-sanctions.mjs"
+        }
+      ]
+    },
+    {
       "host": "sanctionslistservice.ofac.treas.gov",
       "provider": "sanctionslistservice.ofac.treas.gov",
       "kind": "structured",
@@ -12557,6 +12661,20 @@
       "references": [
         {
           "path": "scripts/build-agent-skills-index.mjs"
+        }
+      ]
+    },
+    {
+      "host": "scsanctions.un.org",
+      "provider": "UN Security Council (Consolidated Sanctions)",
+      "kind": "structured",
+      "observed": true,
+      "license": "UN website terms of use; public SC consolidated XML.",
+      "attribution": "UN Security Council Consolidated List; https://scsanctions.un.org/resources/xml/en/consolidated.xml",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/_un-sanctions.mjs"
         }
       ]
     },
@@ -15178,6 +15296,20 @@
       ]
     },
     {
+      "host": "ubilling.net.ua",
+      "provider": "ubilling.net.ua",
+      "kind": "structured",
+      "observed": true,
+      "license": "Free public JSON (<=2 req/s); commercial use confirmed (#12363).",
+      "attribution": "Ubilling Aerial Alerts (https://ubilling.net.ua/aerialalerts/)",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/ais-relay.cjs"
+        }
+      ]
+    },
+    {
       "host": "ubpost.mn",
       "provider": "ubpost.mn",
       "kind": "feed",
@@ -15733,6 +15865,20 @@
       "references": [
         {
           "path": "shared/pinned-webcams.ts"
+        }
+      ]
+    },
+    {
+      "host": "webgate.ec.europa.eu",
+      "provider": "European Commission (EU FSF sanctions)",
+      "kind": "structured",
+      "observed": true,
+      "license": "EU reuse notice (2011/833/EU); public EU FSF XML.",
+      "attribution": "European Commission EU FSF; https://webgate.ec.europa.eu/fsd/fsf",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/_eu-sanctions.mjs"
         }
       ]
     },
@@ -20809,7 +20955,19 @@
       "status": "excluded",
       "references": [
         {
+          "path": "scripts/build-data-centers.mjs"
+        },
+        {
+          "path": "scripts/source-attribution.mjs"
+        },
+        {
+          "path": "src/components/PipelineStatusPanel.ts"
+        },
+        {
           "path": "src/components/StorageFacilityMapPanel.ts"
+        },
+        {
+          "path": "src/services/all-data-centers.ts"
         }
       ]
     },
@@ -23174,6 +23332,9 @@
           "path": "api/story.js"
         },
         {
+          "path": "scripts/ais-relay.cjs"
+        },
+        {
           "path": "scripts/backfill-clerk-users.mjs"
         },
         {
@@ -23802,6 +23963,20 @@
       "references": [
         {
           "path": "src/config/live-video-sources.ts"
+        }
+      ]
+    },
+    {
+      "host": "zenodo.org",
+      "provider": "PNNL Global Data Center Environmental Footprint and Heat Island Dataset (451 Research by S&P Global)",
+      "kind": "structured",
+      "observed": true,
+      "license": "CC BY 4.0 (https://doi.org/10.5281/zenodo.23955405). Locations and IT power reprinted with permission of S&P Global on condition that they stay on the free tier",
+      "attribution": "Locations and IT power: 451 Research by S&P Global. Copyright © 2026 S&P Global and/or its Affiliates. All Rights Reserved. Reprinted with permission of S&P Global. Dataset: Chakraborty, PNNL, 2026.",
+      "status": "reviewed",
+      "references": [
+        {
+          "path": "scripts/build-data-centers.mjs"
         }
       ]
     },
