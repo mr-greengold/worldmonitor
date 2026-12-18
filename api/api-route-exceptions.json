@@ -339,16 +339,16 @@
       "removal_issue": null
     },
     {
-      "path": "api/mcp/checkout.ts",
+      "path": "api/mcp/plan-offers.ts",
       "category": "external-protocol",
-      "reason": "MCP start_upgrade tool (#9144): plan mapping and the server-side relay to the existing Convex create-checkout action, with its JSON-RPC refusal mapping. Part of the streamable-HTTP MCP surface — not a JSON data API.",
+      "reason": "Plan and MCP-only price that MCP refusals name; the user buys on the pricing page, never through a tool. Part of the streamable-HTTP MCP surface — not a JSON data API.",
       "owner": "@SebastienMelki",
       "removal_issue": null
     },
     {
       "path": "api/mcp/host-policy.ts",
       "category": "external-protocol",
-      "reason": "Per-host commerce policy for the MCP surface: ChatGPT requests get no start_upgrade tool and inform-only denial copy, per ChatGPT's app submission guidelines. Part of the streamable-HTTP MCP surface — not a JSON data API.",
+      "reason": "Per-host commerce policy for the MCP surface: ChatGPT requests get inform-only denial copy and no plans page link, per ChatGPT's app submission guidelines. Part of the streamable-HTTP MCP surface — not a JSON data API.",
       "owner": "@SebastienMelki",
       "removal_issue": null
     },
@@ -1049,6 +1049,13 @@
       "path": "api/user/passkey-offer.ts",
       "category": "internal-helper",
       "reason": "Passkey-offer controller reservation endpoint. Clerk-authenticated; claims one of three account slots with Redis HSETNX so concurrent or stale browsers cannot lower or bypass the lifetime prompt cap. Clerk unsafe metadata remains a migration source and browser-readable terminal mirror. The unversioned response is private UI coordination state, not a product data API.",
+      "owner": "@koala73",
+      "removal_issue": null
+    },
+    {
+      "path": "api/news/v1/list-feed-digest.ts",
+      "category": "internal-helper",
+      "reason": "Vercel placement only. Re-exports the news sebuf gateway for the existing digest RPC. Remove with the exact route if the Virginia experiment ends.",
       "owner": "@koala73",
       "removal_issue": null
     },

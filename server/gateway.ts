@@ -1,3 +1,4 @@
+import { bindIncidentAccess } from './_shared/incident-access';
 import { bindAdmittedCallerIpKey, consumeSubRequestAdmission } from './_shared/sub-request-admission';
 import { bindCountryHistoryAccess, countryHistoryDays } from './_shared/country-history-access';
 import { hasCurrentEntitlementCoverage } from './_shared/entitlement-coverage';
@@ -458,6 +459,9 @@ const RPC_CACHE_TIER: Record<string, CacheTier> = {
   '/api/news/v1/list-country-headlines': 'fast',
   '/api/news/v1/list-media-perspective': 'fast',
   '/api/news/v1/list-news-pool': 'fast',
+  '/api/incidents/v1/list-incidents': 'no-store',
+  '/api/incidents/v1/list-incident-changes': 'no-store',
+  '/api/incidents/v1/get-incident-coverage': 'fast',
   // Account-private: one user's delivered alerts must never enter a shared cache.
   '/api/news/v1/list-sent-alerts': 'no-store',
   // #9796: cached feed rows for a panel's enabled sources below the category cap.
@@ -846,6 +850,34 @@ function applyPostToGetCompatFields(searchParams: URLSearchParams, fields: PostT
       searchParams.append(field.name, value);
     }
   }
+}
+
+// The REST API spells the country query parameter `countryCode` on some routes
+// and `country_code` on others (#12657). Each generated route reads only its
+// own spelling, so a caller using the other one got a 400 on camelCase routes
+// and a silent empty 200 on snake_case routes. When only one spelling is
+// present, copy it to the other; a route reads whichever one it declares. When
+// both are present the request is left alone, so the documented one wins.
+const COUNTRY_CODE_QUERY_ALIASES = ['countryCode', 'country_code'] as const;
+
+// Applied only to the request handed to the route handler, after rate limits,
+// sub-request admission and idempotency have read the caller's own URL: a
+// prepaid batch admission is bound to the exact query the caller sent.
+export function withCountryCodeQueryAlias(request: Request): Request {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return request;
+  const url = new URL(request.url);
+  if (!mirrorCountryCodeQueryAlias(url)) return request;
+  return new Request(url.toString(), { method: request.method, headers: request.headers, signal: request.signal });
+}
+
+export function mirrorCountryCodeQueryAlias(url: URL): boolean {
+  const [camel, snake] = COUNTRY_CODE_QUERY_ALIASES;
+  const hasCamel = url.searchParams.has(camel);
+  const hasSnake = url.searchParams.has(snake);
+  if (hasCamel === hasSnake) return false;
+  const [from, to] = hasCamel ? [camel, snake] : [snake, camel];
+  url.searchParams.set(to, url.searchParams.get(from) ?? '');
+  return true;
 }
 
 function postToGetCompatErrorBody(parsed: Exclude<PostToGetCompatParse, { status: 'ok' }>): Record<string, unknown> {
@@ -2886,15 +2918,28 @@ export function createDomainGateway(
     // it, since raw credential headers are unvalidated at that point. Absent
     // a resolved principal the marker stays unset and handlers fall back to
     // the caller's IP, matching this gateway's own attribution.
+    const aliasedRequest = withCountryCodeQueryAlias(request);
     const requestForHandler = rateLimitPrincipalUserId
       ? withTrustedRateLimitPrincipal(
-          request,
+          aliasedRequest,
           rateLimitPrincipalUserId,
           isUserApiKey ? 'api_key' : 'session',
         )
-      : request;
+      : aliasedRequest;
     if (subRequestAdmission.status === 'admitted' && subRequestAdmission.callerIpKey) {
       bindAdmittedCallerIpKey(requestForHandler, subRequestAdmission.callerIpKey);
+    }
+    if (pathname.startsWith('/api/incidents/v1/')) {
+      const principal = rateLimitPrincipalUserId ?? sessionUserId;
+      const tier = isEnterpriseAuth ? 3 : usage.tier ?? (principal && isTierGated ? 1 : 0);
+      if (principal || isEnterpriseAuth) {
+        const principalScope = isEnterpriseAuth ? `enterprise:${hashKeySync(enterpriseCredential)}` : `user:${principal}`;
+        bindIncidentAccess(requestForHandler, {
+          tier,
+          commercialRedistributionAllowed: isEnterpriseAuth || tier >= 2,
+          principalScope,
+        });
+      }
     }
     if (isCountryHistoryRpc) {
       const userId = sessionUserId ?? usage.sessionUserId;

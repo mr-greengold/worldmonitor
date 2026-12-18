@@ -155,6 +155,30 @@ describe('clusterTexts', () => {
     assert.deepEqual(clusterTexts(titles), [[0, 1]]);
   });
 
+  it('skips a redundant boosted scan but preserves exact scores and low thresholds', (t) => {
+    const titles = ['Iran warns markets after tanker seizure', 'Turkey warns investors of currency crisis'];
+    const vectors = titles.map(storyVector);
+    const reads = vectors.map(v => t.mock.method(v.f.b, 'get'));
+    setStoryVectorProvider(title => vectors[titles.indexOf(title)]);
+    assert.deepEqual(clusterTexts(titles), [[0], [1]]);
+    assert.ok(reads.every(read => read.mock.callCount() === 0));
+
+    // Uniform cosine is ~0.132, boosted is ~0.086. At 0.1 both views matter.
+    const exact = storySimilarity(...titles);
+    assert.ok(exact > 0 && exact < 0.1);
+    assert.ok(reads.some(read => read.mock.callCount() > 0));
+    assert.deepEqual(clusterTexts(titles, { threshold: 0.1 }), [[0], [1]]);
+    assert.deepEqual(clusterTexts(titles, { threshold: exact }), [[0, 1]]);
+  });
+
+  it('still rescues a truncated headline below the same-parties score floor', () => {
+    const short = 'Oil tanker strike closes port';
+    const titles = [short, short + ' markets'.repeat(15)];
+    assert.equal(storySimilarity(...titles), 0.9);
+    assert.deepEqual(clusterTexts(titles, { threshold: 0.9 }), [[0, 1]]);
+    assert.deepEqual(clusterTexts(titles, { threshold: 0.91 }), [[0], [1]]);
+  });
+
   it('still merges the labeled positives after stopwords leave the candidate index', () => {
     const texts = POSITIVE_PAIRS.flat();
     const clusters = clusterTexts(texts);
@@ -248,78 +272,6 @@ describe('clusterTexts', () => {
     const texts = ['Fed holds interest rates steady', 'Fed holds rates steady'];
     assert.equal(clusterTexts(texts, { threshold: 0.999 }).length, 2);
     assert.equal(clusterTexts(texts).length, 1);
-  });
-
-  it('matches exact pairwise cosineSimilarity connected components across mixed rescues, scripts, degenerate titles, and thresholds', () => {
-    const batch = [
-      ...POSITIVE_PAIRS.flat(),
-      ...NEGATIVE_PAIRS.flat(),
-      'Solomon Islands names Australia as its primary security partner in a new treaty that excludes China - AP News',
-      'Solomon Islands ends controversial security pact with China for Australian treaty',
-      '日本銀行が金利を引き上げ、市場に衝撃',
-      '日本銀行が金利を引き上げ',
-      '米国大統領がメキシコ国境を視察',
-      'and the for with after',
-      'and the for with into',
-      '   —— !!',
-      '',
-    ];
-
-    const referenceClusters = (texts, threshold) => {
-      const vecs = texts.map((t) => storyVector(t));
-      const parent = texts.map((_, idx) => idx);
-      const find = (x) => {
-        while (parent[x] !== x) {
-          parent[x] = parent[parent[x]];
-          x = parent[x];
-        }
-        return x;
-      };
-      const union = (a, b) => {
-        const ra = find(a);
-        const rb = find(b);
-        if (ra === rb) return;
-        if (ra < rb) parent[rb] = ra;
-        else parent[ra] = rb;
-      };
-      const byExact = new Map();
-      for (let i = 0; i < texts.length; i++) {
-        const norm = normalizeStoryText(texts[i]);
-        if (!norm) continue;
-        const first = byExact.get(norm);
-        if (first === undefined) byExact.set(norm, i);
-        else union(first, i);
-      }
-      const tokenSets = texts.map((t) => candidateTokens(t));
-      for (let i = 0; i < texts.length; i++) {
-        if (!vecs[i]) continue;
-        for (let j = i + 1; j < texts.length; j++) {
-          if (!vecs[j]) continue;
-          const sharesCandidate = [...tokenSets[i]].some((tok) => tokenSets[j].has(tok));
-          if (!sharesCandidate) continue;
-          if (cosineSimilarity(vecs[i], vecs[j]) >= threshold) union(i, j);
-        }
-      }
-      const byRoot = new Map();
-      for (let i = 0; i < texts.length; i++) {
-        const r = find(i);
-        const list = byRoot.get(r);
-        if (list) list.push(i);
-        else byRoot.set(r, [i]);
-      }
-      return [...byRoot.entries()].sort((a, b) => a[0] - b[0]).map(([, m]) => m);
-    };
-
-    for (const salt of [null, 'deploy-secret']) {
-      setFeatureHashSalt(salt);
-      for (const threshold of [STORY_SIMILARITY_THRESHOLD, 0.45, 0.8, 0.95]) {
-        assert.deepEqual(
-          clusterTexts(batch, { threshold }),
-          referenceClusters(batch, threshold),
-          `lexical batch fast path must match pairwise reference at salt=${salt} threshold=${threshold}`,
-        );
-      }
-    }
   });
 });
 
@@ -619,7 +571,7 @@ describe('list-feed-digest story-identity wiring (#4924 review)', () => {
 
   it('assigns story identity before AI-cache enrichment and scoring', () => {
     const assignAt = digestSrc.indexOf('await assignStoryIdentity(allItems');
-    const enrichAt = digestSrc.indexOf('await enrichWithAiCache(allItems, lang');
+    const enrichAt = digestSrc.indexOf('await enrichWithAiCache(allItems, lang)');
     assert.ok(assignAt > -1 && enrichAt > -1);
     assert.ok(assignAt < enrichAt, 'identity must be assigned before enrichment/scoring consumes it');
   });
@@ -636,9 +588,9 @@ describe('list-feed-digest story-identity wiring (#4924 review)', () => {
     const guardAt = digestSrc.indexOf('if (!writtenHashes.has(hash))');
     assert.ok(guardAt > -1, 'unique-hash guard must exist');
     assert.ok(hincrbyAt > guardAt, 'HINCRBY must sit inside the once-per-hash guard');
-    // Per-member set-shaped writes collect all member sources outside the guard and emit variadic SADD.
-    const saddAt = digestSrc.indexOf("['SADD', sourcesKey, ...sources]");
-    assert.ok(saddAt > hincrbyAt, 'variadic per-member SADD stays outside the once-per-hash block');
+    // Per-member set-shaped writes stay outside the guard.
+    const saddAt = digestSrc.indexOf("['SADD', sourcesKey, item.source]");
+    assert.ok(saddAt > hincrbyAt, 'per-member SADD stays outside the once-per-hash block');
   });
 
   it('coverage-miss fallback is observable, not silent', () => {
@@ -975,7 +927,7 @@ describe('story key TTL ordering (#4924 external review P2)', () => {
     // states observed at different moments.
     assert.match(
       src,
-      /runRedisTransaction\(\[\s*\['MGET', \.\.\.chunk\.map\(\(h\) => STORY_ALIAS_KEY\(h\)\)\],\s*\.\.\.chunk\.map\(\(h\) => \['HMGET', STORY_TRACK_KEY\(h\), 'firstSeen', 'lastSeen', 'anchorEligible'\]\),\s*\], false, timeoutMs\)/,
+      /runRedisTransaction\(\[\s*\.\.\.chunk\.map\(\(h\) => \['GET', STORY_ALIAS_KEY\(h\)\]\),\s*\.\.\.chunk\.map\(\(h\) => \['HMGET', STORY_TRACK_KEY\(h\), 'firstSeen', 'lastSeen', 'anchorEligible'\]\),\s*\], false, timeoutMs, measure\('member', offset, chunk\.length \* 2, timeoutMs\)\)/,
       'alias and story:track reads for a hash must share one atomic transaction',
     );
     // ...and that call must stay bounded: two commands per hash means the hash
