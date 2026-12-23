@@ -114,6 +114,7 @@ const SOURCE_DOMAIN_MATCHERS = [
 // Keep ambiguous structured providers explicit so a new unmatched provider
 // fails the build instead of silently becoming "geopolitics".
 const SOURCE_DOMAIN_OVERRIDES = new Map([
+  ['Publications Office of the European Union (Official Journal)', 'geopolitics'],
   ['IODA (Georgia Tech)', 'infrastructure'],
   ['interactives.cnas.org', 'technology'],
   ['epoch.ai', 'technology'],
@@ -198,6 +199,7 @@ const SOURCE_DOMAIN_OVERRIDES = new Map([
   ['NASA GIBS', 'environment'],
   ['EUMETSAT EUMETView', 'environment'],
   ['Earthquakes Canada (NRCan)', 'environment'],
+  ['EMSC-CSEM SeismicPortal', 'environment'],
   ['en.sge.com.cn', 'finance'],
   ['Environment and Climate Change Canada (ECCC)', 'environment'],
   ['SEC EDGAR Full-Text Search', 'finance'],
@@ -425,6 +427,7 @@ const SOURCE_NAME_OVERRIDES = new Map([
   ['services7.arcgis.com', 'ArcGIS'],
   ['services9.arcgis.com', 'ArcGIS'],
   ['stats.bis.org', 'Bank for International Settlements (BIS)'],
+  ['tgftp.nws.noaa.gov', 'India Meteorological Department'],
   ['tools.cdc.gov', 'U.S. Centers for Disease Control and Prevention'],
   ['travel.state.gov', 'U.S. Department of State'],
   ['ucdpapi.pcr.uu.se', 'Uppsala Conflict Data Program (UCDP)'],
@@ -485,6 +488,7 @@ const SOURCE_NAME_OVERRIDES = new Map([
   ['www.mnd.gov.tw', 'Taiwan Ministry of National Defense'],
   ['www.mod.go.jp', 'Japan Ministry of Defense'],
   ['www.ncei.noaa.gov', 'NOAA National Centers for Environmental Information'],
+  ['www.news24.com', 'News24'],
   ['www.newyorkfed.org', 'Federal Reserve Bank of New York'],
   ['www.opec.org', 'OPEC'],
   ['www.oref.org.il', 'Israel Home Front Command'],

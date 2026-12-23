@@ -2016,8 +2016,10 @@ const SEED_META = {
   secCikMap:           { key: 'seed-meta:intelligence:sec-cik-map',          maxStaleMin: 2880, minRecordCount: 5000 }, // daily bundle section; 2880min = 48h = 2x interval. minRecordCount mirrors MIN_CIK_ENTRIES in scripts/seed-sec-cik-map.mjs.
   sec8kStream:         { key: 'seed-meta:intelligence:sec-8k-stream',        maxStaleMin: 120, minRecordCount: 50 }, // 30min bundle section; 120min = 4x interval. minRecordCount mirrors MIN_STREAM_EVENTS in scripts/seed-sec-8k-stream.mjs — a drained window means Atom-parse decay, not a quiet market.
   customsRevenue:      { key: 'seed-meta:trade:customs-revenue',              maxStaleMin: 1440 },
-  // 6h cron, 24h data TTL (US_HTS_TTL); 132 measures in HTS 2026 Rev 21.
-  // seed-supply-chain-trade sets the marker after its first catalog publish.
+  // 6h cron, 48h data TTL (US_HTS_TTL) so the catalog outlives maxStaleMin 1440
+  // and a missed day reports STALE_SEED instead of EMPTY. 134 measures in
+  // HTS 2026 Rev 24. seed-supply-chain-trade sets the marker after its first
+  // catalog publish.
   usHtsDuties: {
     key: 'seed-meta:trade:us-hts:catalog',
     maxStaleMin: 1440,
@@ -3038,6 +3040,9 @@ const SEED_META = {
   regionalEnergyOil111: { key: 'seed-meta:energy:regional-oil111', maxStaleMin: 4320, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 30240, activationKey: 'seed-activated:energy:regional-oil111',
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10113, activationKey: 'seed-activated:energy:regional-oil111' } },
   regionalEnergyEms: { key: 'seed-meta:energy:regional-ems', maxStaleMin: 180, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 4320, activationKey: 'seed-activated:energy:regional-ems',
+    // EMS publishes one part (today's hours or the consolidated day) when the other fails. Hourly runs: the third
+    // in a row warns within the 180 minutes a fully failed feed gets.
+    sourceFailure: { warnAfterConsecutive: 3, failureCodePattern: /^EMS_(?:LIVE|REALISED)_FAILED$/ },
     cutover: { mode: 'activation-marker', fromKey: null, issue: 10051, activationKey: 'seed-activated:energy:regional-ems' } },
   // NOS BiH actuals lagged nearly 12 hours overnight. Allow 15 hours for publication and polling (#11982).
   regionalEnergyNosbih: { key: 'seed-meta:energy:regional-nosbih', maxStaleMin: 180, firstPublicationMaxWaitMin: 1440, maxContentAgeMin: 900, activationKey: 'seed-activated:energy:regional-nosbih',

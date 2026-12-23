@@ -1,17 +1,33 @@
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function getRelativeTimeFormat(lang: string): Intl.RelativeTimeFormat {
+  let rtf = relativeTimeFormatCache.get(lang);
+  if (!rtf) {
+    rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    relativeTimeFormatCache.set(lang, rtf);
+  }
+  return rtf;
+}
+
 export function formatTime(date: Date): string {
   const now = new Date();
-  const diff = Math.floor((now.getTime() - date.getTime()) / 1000);
+  // A feed's clock can run ahead: the server keeps items dated up to an hour from
+  // now. They are out already, so they read "now", not "in 2,700 seconds".
+  const diff = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
   // Script-sensitive, so the full tag: Intl renders zh as Simplified, which put
   // 分钟/小时/上周 in front of Traditional readers on every timestamped item.
   const lang = getCurrentLanguageTag();
 
   // Safe fallback if Intl is not available (though it is in all modern browsers)
   try {
-    const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    const rtf = getRelativeTimeFormat(lang);
 
+    // Pick the unit after rounding, so 59.5 minutes reads "1 hour ago", not "60 minutes ago"
     if (diff < 60) return rtf.format(-Math.round(diff), 'second');
-    if (diff < 3600) return rtf.format(-Math.round(diff / 60), 'minute');
-    if (diff < 86400) return rtf.format(-Math.round(diff / 3600), 'hour');
+    const minutes = Math.round(diff / 60);
+    if (minutes < 60) return rtf.format(-minutes, 'minute');
+    const hours = Math.round(diff / 3600);
+    if (hours < 24) return rtf.format(-hours, 'hour');
     return rtf.format(-Math.round(diff / 86400), 'day');
   } catch (e) {
     if (diff < 60) return 'Just now';
@@ -149,7 +165,7 @@ export function shuffle<T>(arr: T[]): T[] {
 }
 
 export { proxyUrl, fetchWithProxy, hasNoStoreCacheDirective, rssProxyUrl } from './proxy';
-export { buildMapUrl, parseMapUrlState, readDashboardSearchQuery, urlHasAsyncFlyTo, withMapCentreOf, withUrlFragment, withoutVariantScopedUrlState } from './urlState';
+export { buildMapUrl, isDashboardPath, parseMapUrlState, readDashboardSearchQuery, urlHasAsyncFlyTo, withMapCentreOf, withUrlFragment, withoutVariantScopedUrlState } from './urlState';
 export { DASHBOARD_SEARCH_QUERY_MAX_CHARS } from './urlState';
 export { withTimeout, TimeoutError } from './with-timeout';
 export type { ParsedMapUrlState } from './urlState';

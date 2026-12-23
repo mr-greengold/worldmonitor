@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import { loadEnvFile, CHROME_UA, sleep, runSeed, withRetry } from './_seed-utils.mjs';
+import { loadEnvFile, CHROME_UA, readCanonicalValue, sleep, runSeed, withRetry } from './_seed-utils.mjs';
 import {
+  CATEGORIES,
   buildBootstrapPools,
   predictionPoolCounts,
   validateBootstrapPayload,
@@ -41,6 +42,10 @@ const TAG_DELAY_MS = 300;
 const MAX_KALSHI_COUNTRY_REQUESTS = 24;
 const MAX_KALSHI_COUNTRY_ROUNDS = 4;
 const KALSHI_COUNTRY_LOCK_TTL_MS = 300_000;
+// Time kept for the order books that follow the country reads. A throttled chunk
+// of 100 markets takes up to 40 s: three 10 s attempts and two 5 s waits. This
+// covers three chunks; production fills one (14-38 markets, December 2026).
+const KALSHI_ORDERBOOK_RESERVE_MS = 120_000;
 
 const GEOPOLITICAL_TAGS = predictionTags.geopolitical;
 const TECH_TAGS = predictionTags.tech;
@@ -138,13 +143,15 @@ async function fetchKalshiMarkets() {
   return { featured, countryCandidates, complete };
 }
 
-async function fetchKalshiCountryMarkets(targetCountryCodes) {
+async function fetchKalshiCountryMarkets(targetCountryCodes, fetchDeadlineAtMs) {
   if (targetCountryCodes.length === 0) return { countryCandidates: [], complete: true };
+  const deadlineAtMs = fetchDeadlineAtMs - KALSHI_ORDERBOOK_RESERVE_MS;
   try {
     const series = await fetchKalshiSeries({
       baseUrl: KALSHI_BASE,
       userAgent: CHROME_UA,
       timeoutMs: FETCH_TIMEOUT,
+      deadlineAtMs,
     });
     const pendingCountryCodes = new Set(targetCountryCodes);
     const triedSeriesTickers = [];
@@ -172,6 +179,7 @@ async function fetchKalshiCountryMarkets(targetCountryCodes) {
         baseUrl: KALSHI_BASE,
         userAgent: CHROME_UA,
         timeoutMs: FETCH_TIMEOUT,
+        deadlineAtMs,
         maxRequests: MAX_KALSHI_COUNTRY_REQUESTS - requestsUsed,
         onRequest: () => { requestsUsed += 1; },
       });
@@ -197,7 +205,24 @@ async function fetchKalshiCountryMarkets(targetCountryCodes) {
   }
 }
 
-async function fetchAllPredictions() {
+// When every Polymarket tag fails, a published snapshot that holds Polymarket
+// markets is worth more than a Kalshi-only replacement. With nothing published,
+// or only an earlier Kalshi-only snapshot, there is nothing to protect. Blocking
+// then would leave an install that cannot reach Polymarket with no markets, or
+// with its first Kalshi-only snapshot kept alive and never refreshed.
+async function hasPublishedPolymarketMarkets() {
+  try {
+    const published = await readCanonicalValue(CANONICAL_KEY, { strict: true });
+    return CATEGORIES.some((category) => (
+      (published?.[category] ?? []).some((market) => market.source !== 'kalshi')
+    ));
+  } catch (err) {
+    console.warn(`  could not read the published snapshot; keeping it: ${err.message}`);
+    return true;
+  }
+}
+
+async function fetchAllPredictions({ fetchDeadlineAtMs }) {
   const allTags = [...new Set([...GEOPOLITICAL_TAGS, ...TECH_TAGS, ...FINANCE_TAGS])];
   const seen = new Set();
   const markets = [];
@@ -292,7 +317,7 @@ async function fetchAllPredictions() {
   );
   const uncoveredCountryCodes = polymarketCountryCodes
     .filter((countryCode) => !coveredKalshiCountryCodes.has(countryCode));
-  const kalshiCountryMarkets = await fetchKalshiCountryMarkets(uncoveredCountryCodes);
+  const kalshiCountryMarkets = await fetchKalshiCountryMarkets(uncoveredCountryCodes, fetchDeadlineAtMs);
   if (!kalshiCountryMarkets.complete) countryProjectionComplete = false;
   countryCandidates.push(...kalshiMarkets.countryCandidates);
   countryCandidates.push(...kalshiCountryMarkets.countryCandidates);
@@ -343,13 +368,19 @@ async function fetchAllPredictions() {
 
   const polymarketTotalTags = allTags.length;
   const polymarketFailedTags = polymarketTotalTags - polymarketTagsFetched;
+  const polymarketUnreachable = polymarketTotalTags > 0 && polymarketFailedTags === polymarketTotalTags;
+  const publishBlocked = polymarketUnreachable
+    && (declareRecords(pools) === 0 || await hasPublishedPolymarketMarkets());
+  if (polymarketUnreachable && !publishBlocked) {
+    console.warn('  Polymarket unreachable and no Polymarket snapshot to keep; publishing Kalshi markets only');
+  }
   return {
     ...pools,
     countryMarkets,
     fetchedAt: Date.now(),
     polymarketFailedTags,
     polymarketTotalTags,
-    publishBlocked: polymarketTotalTags > 0 && polymarketFailedTags === polymarketTotalTags
+    publishBlocked: publishBlocked
       ? `prediction bootstrap: incomplete source fetch; ${polymarketFailedTags}/${polymarketTotalTags} Polymarket tags failed`
       : undefined,
   };

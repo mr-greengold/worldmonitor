@@ -14,6 +14,7 @@ import {
   getSourceType,
 } from '@/config/source-provenance';
 import { getCountryCentroid, ME_STRIKE_BOUNDS } from '@/services/country-geometry';
+import { effectivePubDateMs } from '@/services/feed-date';
 import { getRpcBaseUrl } from '@/services/rpc-client';
 import { SupplyChainServiceClient } from '@/services/generated-rpc-clients';
 import type { CountryScore } from '@/services/country-instability';
@@ -22,12 +23,13 @@ import type { ReservoirLevel } from '@/services/climate';
 import { reservoirCard, reservoirSummaryLine, sortReservoirCards } from './reservoir-card';
 import type { ReservoirNextPass } from '@/services/orbital/reservoir-next-pass-expiry';
 import { STRATEGIC_RESERVOIR_SITES } from '@/services/climate/reservoir-context';
+import { itemAttribution } from './news/source-provenance';
 import { CountryHistory } from './CountryHistory';
 import { CountryIntelMemory } from './CountryIntelMemory';
 import { getCountryInfrastructure } from '@/services/related-assets';
 import type { PredictionMarket } from '@/services/prediction';
 import type { AssetType, NewsItem, RelatedAsset } from '@/types';
-import { sanitizeUrl, escapeHtml } from '@/utils/sanitize';
+import { validateUrl, escapeHtml } from '@/utils/sanitize';
 import { chokepointScoreEvidence, computeAlternativeSuppliers, type EnrichedExporter } from '@/utils/supplier-route-risk';
 import { formatIntelBrief, renderBriefEvidenceFooter, type IntelBriefEvidence } from '@/utils/format-intel-brief';
 import { collectBriefSources, renderBriefSourcesFooter, type BriefSource } from '@/utils/brief-sources';
@@ -74,10 +76,11 @@ import { CHINA_DECISION_SIGNAL_GROUP_IDS } from '../../shared/china-decision-sig
 import { formatChinaSignalText } from './china-signal-labels';
 import { fetchMultiSectorCostShock, HS2_SHORT_LABELS } from '@/services/supply-chain';
 import type { MapContainer } from './MapContainer';
-import { dedupeHeadlines } from './CountryDeepDivePanel-news-utils';
+import { dedupeHeadlines, LINK_SHARING_FEEDS } from './CountryDeepDivePanel-news-utils';
 import { assessCorroboration, corroborationFlag, evidenceFromCluster, publisherRoster } from '@/utils/corroboration-flag';
 import { describePublisherRoster, renderPublisherRosterElement } from './news/publisher-roster';
 import { decodeHtmlEntities } from '@/utils/html-entities';
+import { withoutOwnSourceSuffix } from '@/utils/headline-title';
 import { renderFollowButton } from '@/utils/follow-button';
 import { renderNotifyCountryLink } from '@/utils/notify-country-link';
 import { createCountryBriefSoftWall } from './CountryBriefSoftWall';
@@ -205,6 +208,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
   private housingBody: HTMLElement | null = null;
   private marketsBody: HTMLElement | null = null;
   private briefBody: HTMLElement | null = null;
+  private briefHeadlines: HTMLElement | null = null;
   private timelineBody: HTMLElement | null = null;
   private intelMemoryBody: HTMLElement | null = null;
   private shockScenarioWidget: HTMLElement | null = null;
@@ -685,20 +689,27 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.newsBody.replaceChildren();
     this.currentHeadlines = [];
 
+    const eligible = headlines.filter((item) => !LINK_SHARING_FEEDS.has(item.source));
+    const newestTs = eligible.reduce((max, item) => Math.max(max, effectivePubDateMs(item)), 0);
+    const freshCutoff = newestTs > 0 ? newestTs - 24 * 60 * 60 * 1000 : 0;
+    const isFresh = (item: NewsItem) => freshCutoff > 0 && effectivePubDateMs(item) >= freshCutoff;
     const compare = (a: NewsItem, b: NewsItem) => {
+      const freshness = Number(isFresh(b)) - Number(isFresh(a));
+      if (freshness !== 0) return freshness;
       const sa = SEVERITY_ORDER[this.toThreatLevel(a.threat?.level)];
       const sb = SEVERITY_ORDER[this.toThreatLevel(b.threat?.level)];
       if (sb !== sa) return sb - sa;
-      return this.toTimestamp(b.pubDate) - this.toTimestamp(a.pubDate);
+      return effectivePubDateMs(b) - effectivePubDateMs(a);
     };
 
-    const sorted = [...headlines].sort(compare);
+    const sorted = eligible.sort(compare);
 
-    const deduped = dedupeHeadlines(sorted, (it) => it.tier ?? getSourceTier(it.source))
+    const deduped = dedupeHeadlines(sorted, (it) => it.tier ?? getSourceTier(itemAttribution(it).provenanceName), isFresh)
       .sort((a, b) => compare(a.item, b.item));
 
     this.currentHeadlineCount = deduped.length;
     this.currentHeadlines = deduped.map(({ item }) => item);
+    this.renderBriefHeadlines();
 
     if (deduped.length === 0) {
       this.newsBody.append(this.makeEmpty(t('countryBrief.noNews')));
@@ -707,11 +718,12 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
     for (let i = 0; i < deduped.length; i++) {
       const { item, items } = deduped[i]!;
-      const evidence = evidenceFromCluster({ allItems: items });
+      // Count outlets, not feed labels: a search feed's copy and the outlet's own are one publisher.
+      const evidence = evidenceFromCluster({ allItems: items.map((it) => ({ ...it, source: itemAttribution(it).provenanceName })) });
       const corroboration = assessCorroboration(evidence);
       const row = this.el('a', 'cdp-news-item');
       row.id = `cdp-news-${i + 1}`;
-      const href = sanitizeUrl(item.link);
+      const href = validateUrl(item.link);
       if (href) {
         row.setAttribute('href', href);
         row.setAttribute('target', '_blank');
@@ -721,8 +733,9 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       }
 
       const top = this.el('div', 'cdp-news-top');
-      const tier = declaredSourceTier(item.source);
-      const sourceType = getSourceType(item.source);
+      const { publisher: displaySource, provenanceName: provenanceSource } = itemAttribution(item);
+      const tier = declaredSourceTier(provenanceSource);
+      const sourceType = getSourceType(provenanceSource);
       if (tier !== null) {
         const tierBadge = this.badge(`T${tier} SRC`, `cdp-tier-badge tier-${tier}`);
         tierBadge.setAttribute(
@@ -739,7 +752,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       sevBadge.setAttribute('title', 'Article severity: how serious the event is. Independent of source tier.');
       top.append(sevBadge);
 
-      const risk = getSourcePropagandaRisk(item.source);
+      const risk = getSourcePropagandaRisk(provenanceSource);
       const riskDescription = describePropagandaBadge(risk, sourceType);
       if (riskDescription) {
         const riskBadge = this.badge(
@@ -756,8 +769,8 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         top.append(factBadge);
       }
 
-      const title = this.el('div', 'cdp-news-title', decodeHtmlEntities(item.title));
-      const meta = this.el('div', 'cdp-news-meta', `${item.source} • ${this.formatRelativeTime(item.pubDate)}`);
+      const title = this.el('div', 'cdp-news-title', withoutOwnSourceSuffix(decodeHtmlEntities(item.title), item.publisher?.trim() || item.source));
+      const meta = this.el('div', 'cdp-news-meta', `${displaySource} • ${this.formatRelativeTime(item.pubDate)}`);
       const flag = corroborationFlag(corroboration);
       if (flag) {
         const pill = this.el('span', 'corroboration-flag', flag.text);
@@ -1082,7 +1095,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const img = this.el('img', 'cdp-facts-thumbnail');
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
-      img.src = sanitizeUrl(data.wikipediaThumbnailUrl);
+      img.src = validateUrl(data.wikipediaThumbnailUrl);
       this.factsBody.append(img);
     }
 
@@ -3198,7 +3211,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       sourceList.append(this.el('span', 'cdp-vulnerability-source-label', `${t('components.supplyVulnerability.sources')}: `));
       for (const [index, source] of sources.entries()) {
         const link = this.el('a', 'cdp-vulnerability-source', source.sourceName || source.sourceKey);
-        link.href = sanitizeUrl(source.sourceUrl);
+        link.href = validateUrl(source.sourceUrl);
         link.target = '_blank';
         link.rel = 'noopener';
         sourceList.append(link);
@@ -3570,7 +3583,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       const title = this.el('div', 'cdp-market-title', market.title);
       top.append(title);
 
-      const link = sanitizeUrl((market.source === 'kalshi' ? market.displayUrl ?? market.url : market.url) || '');
+      const link = validateUrl((market.source === 'kalshi' ? market.displayUrl ?? market.url : market.url) || '');
       if (link) {
         const anchor = this.el('a', 'cdp-market-link', 'Open');
         anchor.setAttribute('href', link);
@@ -3615,7 +3628,14 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
 
   public updateBrief(data: CountryIntelData): void {
     if (!this.briefBody || data.code !== this.currentCode) return;
+    const focusWasInside = this.panel.contains(document.activeElement);
+    const accessWasFocused = document.activeElement?.matches('.cdp-brief-access .panel-locked-cta') ?? false;
+    const focusedHref = this.focusedBriefHeadline();
     this.briefBody.replaceChildren();
+    this.briefHeadlines = null;
+    this.renderBriefContent(data);
+    this.restoreBriefHeadlineFocus(focusedHref);
+    // What the visitor can already use comes before the prompt for more.
     if (data.accessNotice) {
       const notice = this.el('div', 'cdp-brief-access');
       const message = data.accessNotice === 'sign-in' ? 'premium.signInToUnlock'
@@ -3636,14 +3656,65 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
         notice.append(link);
       }
       this.briefBody.append(notice);
+      if (accessWasFocused) notice.querySelector<HTMLElement>('.panel-locked-cta')?.focus({ preventScroll: true });
     }
+    this.keepFocusInside(focusWasInside);
+  }
 
+  private focusedBriefHeadline(): string | null {
+    const active = document.activeElement;
+    return active && this.briefHeadlines?.contains(active) ? active.getAttribute('href') : null;
+  }
+
+  /** Returns focus to the same headline after a redraw, or to the nearest control left. */
+  private restoreBriefHeadlineFocus(href: string | null): void {
+    if (!href) return;
+    const links = [...(this.briefHeadlines?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? [])];
+    (links.find((link) => link.getAttribute('href') === href) ?? links[0] ?? this.closeButton).focus({ preventScroll: true });
+  }
+
+  /** Top headlines for a brief with no written assessment. The news may load after the brief. */
+  private renderBriefHeadlines(): void {
+    const slot = this.briefHeadlines;
+    if (!slot) return;
+    const focusedHref = this.focusedBriefHeadline();
+    slot.replaceChildren();
+    const headlines = this.currentHeadlines.slice(0, 3);
+    slot.hidden = headlines.length === 0;
+    if (headlines.length > 0) slot.append(this.el('h4', 'cdp-brief-headlines-title', t('countryBrief.topNews')));
+    for (const item of headlines) {
+      const row = this.el('a', 'cdp-brief-headline');
+      const href = validateUrl(item.link);
+      if (href) {
+        row.setAttribute('href', href);
+        row.setAttribute('target', '_blank');
+        row.setAttribute('rel', 'noopener');
+      }
+      const displaySource = itemAttribution(item).publisher;
+      row.append(
+        this.el('span', 'cdp-news-title', withoutOwnSourceSuffix(decodeHtmlEntities(item.title), item.publisher?.trim() || item.source)),
+        this.el('span', 'cdp-news-meta', `${displaySource} • ${this.formatRelativeTime(item.pubDate)}`),
+      );
+      slot.append(row);
+    }
+    this.restoreBriefHeadlineFocus(focusedHref);
+  }
+
+  private appendBriefHeadlines(): void {
+    this.briefHeadlines = this.el('div', 'cdp-brief-headlines');
+    this.briefBody?.append(this.briefHeadlines);
+    this.renderBriefHeadlines();
+  }
+
+  private renderBriefContent(data: CountryIntelData): void {
+    if (!this.briefBody) return;
     if (data.error || data.skipped || !data.brief) {
       this.currentBrief = null;
       this.currentBriefGeneratedAt = null;
       this.currentBriefCached = null;
       this.currentBriefIsSignalRows = false;
-      if (!data.accessNotice) this.briefBody.append(this.makeEmpty(data.error || data.reason || t('countryBrief.assessmentUnavailable')));
+      if (data.accessNotice) this.appendBriefHeadlines();
+      else this.briefBody.append(this.makeEmpty(data.error || data.reason || t('countryBrief.assessmentUnavailable')));
       return;
     }
 
@@ -3685,6 +3756,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
       expandedBrief.append(sources);
     }
     this.briefBody.append(expandedBrief);
+    if (signalRows) this.appendBriefHeadlines();
     if (!data.accessNotice || !signalRows || signalRows.length > 5 || sourcesFooter) {
       const readFull = this.el('button', 'cdp-inline-action cdp-summary-only', 'Read the full brief and sources ↗');
       readFull.type = 'button';
@@ -4461,6 +4533,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     this.cachedSectors = [];
     this.map?.clearHighlightedRoute();
     this.scoreCard = null;
+    this.briefHeadlines = null;
     this.imageryContext.replaceChildren();
     this.reservoirContext = null;
     this.reservoirContextEl?.remove();
@@ -4746,7 +4819,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
           }
           const sourceAttribution = this.el('div', 'cdp-china-summary-attribution');
           const sourcePrefix = `${t('countryBrief.china.source')} `;
-          const safeHref = signal.sourceUrl ? sanitizeUrl(signal.sourceUrl) : '';
+          const safeHref = signal.sourceUrl ? validateUrl(signal.sourceUrl) : '';
           if (safeHref) {
             sourceAttribution.append(document.createTextNode(sourcePrefix));
             const sourceLink = this.el('a', 'cdp-china-summary-source-link', signal.source);
@@ -5135,7 +5208,7 @@ export class CountryDeepDivePanel implements CountryBriefPanel {
     if (this.currentHeadlines.length > 0) {
       data.headlines = this.currentHeadlines.map((headline) => ({
         title: headline.title,
-        source: headline.source,
+        source: itemAttribution(headline).publisher,
         link: headline.link,
         pubDate: headline.pubDate ? new Date(headline.pubDate).toISOString() : undefined,
       }));

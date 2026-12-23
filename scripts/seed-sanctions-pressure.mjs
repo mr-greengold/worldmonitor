@@ -18,8 +18,10 @@ import { URP_ROW_ID, URP_SOURCES, ingestUsRestrictedEntries } from './_us-restri
 import { getOptionalUpstashCreds, upstashCommand } from './_upstash-rest.mjs';
 import { SANCTIONS_MAX_CONTENT_AGE_MIN, SANCTIONS_SOURCE_VERSION, SEMA_SOURCE, SEMA_TIMEOUT_MS, ingestSemaEntries, mergeSanctionEntries, semaTargetCountry, ofacRegistrationToIdentifier, sanctionsListContentMeta } from './_sema-sanctions.mjs';
 import { EU_SOURCE, EU_TIMEOUT_MS, ingestEuEntries } from './_eu-sanctions.mjs';
+import { EU_OJ_ROW_ID, EU_OJ_TIMEOUT_MS, ingestEuOfficialJournal, listingsAlreadyIn } from './_eu-official-journal.mjs';
 import { UK_SOURCE, UK_TIMEOUT_MS, ingestUkEntries } from './_uk-sanctions.mjs';
 import { UN_SOURCE, UN_TIMEOUT_MS, ingestUnEntries } from './_un-sanctions.mjs';
+import { assertSanctionsCountSourcesMapped } from './shared/sanctions-count-authorities.js';
 
 loadEnvFile(import.meta.url);
 
@@ -43,15 +45,20 @@ const SOURCE_RETAIN_MS = 48 * 60 * 60 * 1000;
 // Accept deadlines written by earlier builds and calculate the current deadline
 // from the original successful fetch.
 const LEGACY_SOURCE_RETAIN_MS = 12 * 60 * 60 * 1000;
-// Allow a week for the upstream 1260H and UFLPA parsers to recover (#11966).
-const EXTENDED_RETAIN_MS = 7 * 24 * 60 * 60 * 1000;
-const EXTENDED_RETAIN_SOURCES = new Set(['US-1260H', 'US-UFLPA']);
-// The EU list has no second public source: on 2026-12-17 the Commission's file
-// server began redirecting every download to EU Login, and its own sanctions
+const LEGACY_EXTENDED_RETAIN_MS = 7 * 24 * 60 * 60 * 1000;
+// No other public copy of the full EU list exists: on 2026-12-17 the Commission's
+// file server began redirecting every download to EU Login, and its own sanctions
 // tracker and OpenSanctions stopped with it (#12666). Names listed before the
-// outage stay designated, so keep serving them for 30 days.
-const EU_RETAIN_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_RETAIN_MS = EU_RETAIN_MS;
+// outage stay designated, so keep serving them for 30 days. New listings also come
+// from the laws themselves (_eu-official-journal.mjs); removals do not, so during
+// an outage the source stays "retained" and the 30 days do not restart.
+//
+// The four US restricted-party lists are read from agency pages. A page that blocks
+// us or changes its layout fails its list until the parser is fixed, and listed
+// names stay listed, so they get the same 30 days.
+const LONG_RETAIN_MS = 30 * 24 * 60 * 60 * 1000;
+const LONG_RETAIN_SOURCES = new Set([EU_SOURCE, ...URP_SOURCES]);
+const MAX_RETAIN_MS = LONG_RETAIN_MS;
 const SOURCE_SNAPSHOTS_TTL = MAX_RETAIN_MS / 1000 + 6 * 60 * 60; // retention + one cron interval
 const SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024;
 // The bounded direct/proxy/signed recovery ladder can spend about 7 minutes
@@ -93,6 +100,9 @@ const OFAC_SOURCES = [
 // UK, UN and SEMA; CSL export-control lists and the US restricted-party lists
 // (1260H, Section 889, FCC Covered List, UFLPA) feed screening and the change feed.
 const PRESSURE_SOURCES = [...OFAC_SOURCES.map(({ label }) => label), EU_SOURCE, UK_SOURCE, UN_SOURCE, SEMA_SOURCE];
+// Fail the seed before publishing if a new pressure source has no authority label
+// in the country-brief wording.
+assertSanctionsCountSourcesMapped(PRESSURE_SOURCES);
 const SCREENING_SOURCES = [...CSL_SOURCES, ...URP_SOURCES];
 
 function sourceIngestErrorCode(source) {
@@ -108,7 +118,7 @@ function sourceIngestErrorCode(source) {
 function validSourceId(source, id) {
   if (typeof id !== 'string') return false;
   if (source === SEMA_SOURCE) return /^sema-ca:(?!unspecified:|xx:)[^:]+:[^:]+:[1-9]\d*$/.test(id);
-  if (source === EU_SOURCE) return /^eu-fsf:[1-9]\d*$/.test(id);
+  if (source === EU_SOURCE) return /^eu-fsf:[1-9]\d*$/.test(id) || (id.startsWith('eu-fsf:') && EU_OJ_ROW_ID.test(id.slice(7)));
   if (source === UK_SOURCE) return /^uk-fcdo:[A-Za-z0-9._-]+$/.test(id);
   if (source === UN_SOURCE) return /^un-sc:[A-Za-z0-9._-]+$/.test(id);
   if (CSL_SOURCES.includes(source)) return id.startsWith(`${source}:`) && CSL_ROW_ID.test(id.slice(source.length + 1));
@@ -148,8 +158,12 @@ function decodeSourceSnapshots(stored) {
   }
 }
 
+// The build before the 30-day US limit deletes a US snapshot whose deadline it did
+// not write. Store the 48-hour deadline every build accepts, so a rollback keeps
+// the rows; selectSanctionsSourceSnapshot recalculates it from fetchedAt.
 function encodeSourceSnapshots(snapshots) {
-  const json = JSON.stringify(snapshots);
+  const json = JSON.stringify(Object.fromEntries(Object.entries(snapshots).map(([source, snapshot]) => [source,
+    snapshot && URP_SOURCES.includes(source) ? { ...snapshot, retainedUntil: snapshot.fetchedAt + SOURCE_RETAIN_MS } : snapshot])));
   if (Buffer.byteLength(json) > SNAPSHOT_MAX_BYTES) throw new Error('SANCTIONS_SNAPSHOT_TOO_LARGE');
   const data = gzipSync(json).toString('base64');
   if (data.length > 5 * 1024 * 1024 - 1024) throw new Error('SANCTIONS_SNAPSHOT_TOO_LARGE');
@@ -175,14 +189,13 @@ function failedSourceState(failed, sourceHealth) {
 }
 
 function selectSanctionsSourceSnapshot(source, result, previous, now, prior) {
-  const retainMs = source === EU_SOURCE ? EU_RETAIN_MS
-    : EXTENDED_RETAIN_SOURCES.has(source) ? EXTENDED_RETAIN_MS : SOURCE_RETAIN_MS;
+  const retainMs = LONG_RETAIN_SOURCES.has(source) ? LONG_RETAIN_MS : SOURCE_RETAIN_MS;
   const valid = !result.error && validSourceRecords(source, result.records)
     && Number.isSafeInteger(result.publishedAt) && result.publishedAt >= 0 && result.publishedAt <= now;
   const retained = previous?.version === 1
     && Number.isSafeInteger(previous.fetchedAt) && previous.fetchedAt > 0 && previous.fetchedAt <= now
     && (previous.retainedUntil === previous.fetchedAt + retainMs
-      || (source === EU_SOURCE && previous.retainedUntil === previous.fetchedAt + EXTENDED_RETAIN_MS)
+      || (LONG_RETAIN_SOURCES.has(source) && previous.retainedUntil === previous.fetchedAt + LEGACY_EXTENDED_RETAIN_MS)
       || previous.retainedUntil === previous.fetchedAt + SOURCE_RETAIN_MS
       || previous.retainedUntil === previous.fetchedAt + LEGACY_SOURCE_RETAIN_MS)
     && now < previous.fetchedAt + retainMs
@@ -192,7 +205,7 @@ function selectSanctionsSourceSnapshot(source, result, previous, now, prior) {
     && validSourceRecords(source, previous.records);
   const snapshot = valid
     ? { version: 1, fetchedAt: now, retainedUntil: now + retainMs, publishedAt: result.publishedAt,
-      quarantinedCount: result.quarantinedCount, records: result.records }
+      quarantinedCount: result.quarantinedCount, records: result.records, ...(result.asOf && { asOf: result.asOf }) }
     : retained ? { ...previous, retainedUntil: previous.fetchedAt + retainMs } : null;
   const lastSuccessAt = snapshot?.fetchedAt ?? null;
   return {
@@ -208,6 +221,14 @@ function selectSanctionsSourceSnapshot(source, result, previous, now, prior) {
       errorCode: valid ? null : sourceIngestErrorCode(source),
     },
   };
+}
+
+// Listings read from EU laws that the consolidated file lacks. They sit beside
+// the file's rows, not among them: the change log compares whole files, and must
+// see these names as added when the file carries them.
+function euSupplementRecords(snapshot) {
+  const records = snapshot?.supplement?.records;
+  return validSourceRecords(EU_SOURCE, records) && records.every(record => EU_OJ_ROW_ID.test(record.id.slice(7))) ? records : [];
 }
 
 // Strip XML namespace prefix (e.g. "sanc:SanctionsEntry" → "SanctionsEntry")
@@ -1042,6 +1063,19 @@ async function fetchSanctionsPressure() {
     : { records: [], publishedAtMs: 0, error: 'EU_BUDGET_EXHAUSTED' };
   outcomes[EU_SOURCE] = { records: eu.records, publishedAt: eu.publishedAtMs || 0, quarantinedCount: 0, error: eu.error };
   if (eu.error) console.warn(`  EU FSF fetch failed: ${eu.error}`);
+  const euCheckedAt = Date.now();
+  const storedEu = selectSanctionsSourceSnapshot(EU_SOURCE, { error: 'baseline' }, previousSnapshots[EU_SOURCE], euCheckedAt).snapshot;
+  // The file just downloaded, or the stored one when that failed or is not usable.
+  const euFile = selectSanctionsSourceSnapshot(EU_SOURCE, outcomes[EU_SOURCE], previousSnapshots[EU_SOURCE], euCheckedAt).snapshot;
+  let euSupplement = null;
+  if (euFile) {
+    // With no time left this reads nothing and still drops the names the file now has.
+    const journalRemainingMs = Math.max(0, deadlineAt - Date.now() - downstreamReserveMs - UK_TIMEOUT_MS);
+    const journal = await ingestEuOfficialJournal({ heldRecords: euFile.records, publishedAt: euFile.publishedAt,
+      previous: storedEu?.supplement, timeoutMs: Math.min(EU_OJ_TIMEOUT_MS, journalRemainingMs) });
+    euSupplement = journal.supplement;
+    if (journal.error) console.warn(`  EU Official Journal incomplete: ${journal.error}`);
+  }
 
   const ukRemainingMs = deadlineAt - Date.now() - downstreamReserveMs;
   const uk = ukRemainingMs >= 5_000
@@ -1054,7 +1088,8 @@ async function fetchSanctionsPressure() {
   const [un, sema, urp] = await Promise.all([
     ingestUnEntries({ timeoutMs: unTimeoutMs }),
     ingestSemaEntries(),
-    ingestUsRestrictedEntries({ deadlineAt: deadlineAt - CSL_TIMEOUT_MS }),
+    ingestUsRestrictedEntries({ deadlineAt: deadlineAt - CSL_TIMEOUT_MS,
+      heldUflpa: previousSnapshots['US-UFLPA'] }),
   ]);
   outcomes[UN_SOURCE] = { records: un.records, publishedAt: un.publishedAtMs || 0, quarantinedCount: 0, error: un.error };
   if (un.error) console.warn(`  UN SC fetch failed: ${un.error}`);
@@ -1075,7 +1110,7 @@ async function fetchSanctionsPressure() {
   for (const source of URP_SOURCES) {
     const list = urp.lists[source];
     outcomes[source] = { records: list?.records ?? [], publishedAt: list?.publishedAt ?? 0, quarantinedCount: 0,
-      error: urp.error || (list ? list.error : 'URP_LIST_MISSING') };
+      error: urp.error || (list ? list.error : 'URP_LIST_MISSING'), asOf: list?.asOf };
     if (!urp.error && list?.error) console.warn(`  ${source} unavailable: ${list.error}`);
   }
 
@@ -1089,6 +1124,12 @@ async function fetchSanctionsPressure() {
     const selected = selectSanctionsSourceSnapshot(source, result, previousSnapshots[source], now, previousSourceHealth?.[source]);
     _sourceSnapshots[source] = selected.snapshot;
     _sourceHealth[source] = selected.health;
+  }
+  if (_sourceSnapshots[EU_SOURCE]) {
+    if (euSupplement) _sourceSnapshots[EU_SOURCE].supplement = euSupplement;
+    const added = euSupplementRecords(_sourceSnapshots[EU_SOURCE]).length;
+    _sourceHealth[EU_SOURCE].recordCount += added;
+    console.log(`  EU: ${added} listing(s) from the Official Journal on top of the official file`);
   }
   const eligiblePrevious = Object.fromEntries(Object.keys(outcomes).map(source => [source,
     selectSanctionsSourceSnapshot(source, { error: 'baseline' }, previousSnapshots[source], now).snapshot,
@@ -1108,7 +1149,7 @@ async function fetchSanctionsPressure() {
     _sourceHealth[SEMA_SOURCE].quarantined = sema.quarantined;
     console.warn(`  SEMA quarantined ${sema.quarantined.length} row(s): ${sema.quarantined.map(q => `${q.id} ${q.reason}`).join(', ')}`);
   }
-  const euEntries = _sourceSnapshots[EU_SOURCE]?.records ?? [];
+  const euEntries = [...(_sourceSnapshots[EU_SOURCE]?.records ?? []), ...euSupplementRecords(_sourceSnapshots[EU_SOURCE])];
   const ukEntries = _sourceSnapshots[UK_SOURCE]?.records ?? [];
   const unEntries = _sourceSnapshots[UN_SOURCE]?.records ?? [];
   const semaEntries = _sourceSnapshots[SEMA_SOURCE]?.records ?? [];
@@ -1121,6 +1162,14 @@ async function fetchSanctionsPressure() {
   if (hasPrevious) {
     for (const entry of entries) {
       entry.isNew = !previousIds.has(entry.id);
+    }
+    // A newer EU file gives its own IDs to names already added from the laws.
+    // Only names already published count: a run can save its snapshot and then fail.
+    const supplemented = _sourceHealth[EU_SOURCE].status === 'ok'
+      ? euSupplementRecords(storedEu).filter(record => previousIds.has(record.id)) : [];
+    if (supplemented.length) {
+      const known = new Set(listingsAlreadyIn(supplemented, euEntries).values());
+      for (const entry of entries) if (known.has(entry.id)) entry.isNew = false;
     }
   }
 
