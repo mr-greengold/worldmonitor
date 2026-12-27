@@ -113,14 +113,15 @@ if (!RELAY_SECRET) { console.error('[relay] CONVEX_NOTIFICATION_RELAY_SECRET not
 
 const resend = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
-// Fetch all enabled alertRules via the shared-secret /relay/enabled-rules
-// action. The underlying `alertRules.getByEnabled` is an internalQuery
+// Fetch alertRules via the shared-secret /relay/enabled-rules
+// action. The underlying queries are internal
 // (GHSA-r649-4cqj-w93h) — unreachable via ConvexHttpClient — so we go through
 // the HTTP action, mirroring the other /relay/* service calls. Throws on
 // non-2xx so callers keep their existing try/catch (fail-closed: deliver
 // nothing rather than fan out on a stale/partial rule set).
-async function fetchEnabledRules(enabled = true) {
-  const res = await fetch(`${CONVEX_SITE_URL}/relay/enabled-rules?enabled=${enabled}`, {
+async function fetchEnabledRules(enabled = true, { batchOnWake = false } = {}) {
+  const mode = batchOnWake ? '&mode=batch_on_wake' : '';
+  const res = await fetch(`${CONVEX_SITE_URL}/relay/enabled-rules?enabled=${enabled}${mode}`, {
     headers: { Authorization: `Bearer ${RELAY_SECRET}`, 'User-Agent': 'worldmonitor-relay/1.0' },
     signal: AbortSignal.timeout(10000),
   });
@@ -880,41 +881,43 @@ async function drainHeldForUser(userId, variant, allowedChannelTypes, ruleCountr
     slack: { limit: SLACK_MAX_TEXT, measure: (t) => escapeSlackText(t).length },
     discord: { limit: DISCORD_MAX_CONTENT, measure: (t) => escapeDiscordText(t).length },
   };
-  const sendTextPart = (ch, part) => {
-    if (ch.channelType === 'telegram' && ch.chatId) return sendTelegram(userId, ch.chatId, part);
+  const sendTextPart = (ch, part, onUnconfirmed) => {
+    if (ch.channelType === 'telegram' && ch.chatId) return sendTelegram(userId, ch.chatId, part, 0, onUnconfirmed);
     if (ch.channelType === 'slack' && ch.webhookEnvelope) return sendSlack(userId, ch.webhookEnvelope, part, ch);
     if (ch.channelType === 'discord' && ch.webhookEnvelope) return sendDiscord(userId, ch.webhookEnvelope, part, 0, ch);
     return false;
   };
-  let anyDelivered = false;
-  let mostDelivered = 0;
-  // Per channel, how many of the batch's alerts it delivered, counted from the first.
-  const deliveredByChannel = [];
+  let handledThrough = 0;
+  const confirmedChannels = events.map(() => []);
   for (const ch of verifiedChannels) {
-    // Declared outside the try: a request that rejects after earlier parts went out must still count them.
     let ok = false;
-    let delivered = 0;
+    let handled = 0;
+    const recordPart = (count, confirmed) => {
+      const end = handled + count;
+      if (confirmed) {
+        for (let i = handled; i < end; i++) confirmedChannels[i].push(ch.channelType);
+      }
+      handled = end;
+    };
     try {
       if (textLimits[ch.channelType]) {
         const parts = buildHeldTextParts(heldLines, textLimits[ch.channelType]);
-        // `ok` is set only after the loop: a part whose request rejects must leave it false.
-        let allSent = true;
         for (const part of parts) {
-          if (!(await sendTextPart(ch, part.text))) { allSent = false; break; }
-          delivered += part.count;
+          let uncertain = false;
+          const sent = await sendTextPart(ch, part.text, () => { uncertain = true; });
+          if (!sent && !uncertain) break;
+          // A settings change can make this the last drain. Still try later parts.
+          recordPart(part.count, sent);
         }
-        ok = allSent;
       }
       else if (ch.channelType === 'teams' && ch.webhookEnvelope) {
         const groups = chunkArray(heldLines, TEAMS_HELD_LINES_PER_CARD_GROUP);
-        let allSent = true;
         for (let i = 0; i < groups.length; i += 1) {
           const title = groups.length > 1 ? `${lines[0]} (part ${i + 1} of ${groups.length})` : lines[0];
           const payloads = buildTeamsNoticePayloads({ title, lines: groups[i], link: NOTIFY_DASHBOARD_URL, linkTitle: 'Open dashboard' });
-          if (!(await sendTeamsCards(userId, ch.webhookEnvelope, payloads, ch))) { allSent = false; break; }
-          delivered += groups[i].length;
+          if (!(await sendTeamsCards(userId, ch.webhookEnvelope, payloads, ch))) break;
+          recordPart(groups[i].length, true);
         }
-        ok = allSent;
       }
       else if (ch.channelType === 'notion' && ch.tokenEnvelope && ch.notionTargetId) {
         ok = await sendNotion(userId, buildNotionNoticeDocument({
@@ -923,7 +926,6 @@ async function drainHeldForUser(userId, variant, allowedChannelTypes, ruleCountr
           link: NOTIFY_DASHBOARD_URL,
           linkTitle: 'Open dashboard',
         }), ch);
-        if (ok) delivered = events.length;
       }
       else if (ch.channelType === 'email' && ch.email) {
         // Key the exact email Resend receives: a drain that filters out a
@@ -974,30 +976,28 @@ async function drainHeldForUser(userId, variant, allowedChannelTypes, ruleCountr
     } catch (err) {
       console.warn(`[relay] drainHeldForUser: delivery error for ${userId}/${ch.channelType}:`, err.message);
     }
-    if (ok) anyDelivered = true;
-    else mostDelivered = Math.max(mostDelivered, delivered);
-    deliveredByChannel.push([ch.channelType, ok ? events.length : delivered]);
+    if (ok) recordPart(events.length, true);
+    handledThrough = Math.max(handledThrough, handled);
   }
-  if (anyDelivered) {
-    const cleared = await removeHeldItems(key, removable);
+  if (!handledThrough) return;
+  // Remove by value, since a concurrent hold at the cap shifts every index.
+  // An ambiguous Telegram send must not be retried or recorded as a receipt.
+  const retired = handledThrough === events.length
+    ? removable
+    : events.slice(0, handledThrough).map(ev => items[itemIndex.get(ev)]);
+  const cleared = await removeHeldItems(key, retired);
+  let uncertain = 0;
+  for (let i = 0; i < handledThrough; i++) {
+    const channels = confirmedChannels[i];
+    if (channels.length) await noteSentAlertForEvent(userId, events[i], channels);
+    else uncertain++;
+  }
+  if (uncertain) {
+    console.warn(`[relay] held Telegram delivery uncertain for ${uncertain} alerts, ${cleared.failed} removals failed`);
+  } else if (handledThrough === events.length) {
     console.log(`[relay] drainHeldForUser: delivered ${events.length} held events to ${userId} (${variant})${cleared.failed > 0 ? `; ${cleared.failed} not removed` : ''}`);
-  } else if (mostDelivered > 0) {
-    // No channel took the whole batch, but some alerts already arrived: keep only the rest, so the
-    // next drain does not send them again.
-    const remaining = events.length - mostDelivered;
-    // Remove each delivered alert by its own value (LREM, count 1), not by a position taken before the
-    // sends: a hold that arrives at QUIET_HELD_MAX meanwhile drops the oldest entry from the head and
-    // shifts every index. Upstash /pipeline is not transactional, so nothing here relies on atomicity;
-    // an entry that is already gone is simply not removed.
-    const cleared = await removeHeldItems(key, events.slice(0, mostDelivered).map((ev) => items[itemIndex.get(ev)]));
-    console.log(`[relay] drainHeldForUser: delivered ${mostDelivered} of ${events.length} held events to ${userId} (${variant}); ${remaining} stay held${cleared.failed > 0 ? `, ${cleared.failed} delivered but not removed` : ''}`);
-  }
-  // Recorded after the held queue is updated: the alerts removed above are the ones that arrived.
-  // Each alert lists only the channels whose delivered parts reached it.
-  const arrived = anyDelivered ? events : events.slice(0, mostDelivered);
-  for (const [index, ev] of arrived.entries()) {
-    const channels = deliveredByChannel.filter(([, count]) => count > index).map(([channelType]) => channelType);
-    await noteSentAlertForEvent(userId, ev, channels);
+  } else {
+    console.log(`[relay] drainHeldForUser: delivered ${handledThrough} of ${events.length} held events to ${userId} (${variant}); ${events.length - handledThrough} stay held${cleared.failed > 0 ? `, ${cleared.failed} delivered but not removed` : ''}`);
   }
 }
 
@@ -1012,12 +1012,13 @@ async function drainBatchOnWakeDelivery() {
   if (!QUIET_HOURS_BATCH_ENABLED) return;
   let allRules;
   try {
-    allRules = await fetchEnabledRules(true);
+    allRules = await fetchEnabledRules(true, { batchOnWake: true });
   } catch (err) {
     console.warn('[relay] drainBatchOnWake: failed to fetch rules:', err.message);
     return;
   }
 
+  // Older Convex deployments ignore mode and return every enabled rule.
   const batchRules = allRules.filter(r =>
     r.quietHoursEnabled && r.quietHoursOverride === 'batch_on_wake' && !isInQuietHours(r),
   );
@@ -1063,7 +1064,7 @@ async function processFlushQuietHeld(event) {
 
 // ── Delivery: Telegram ────────────────────────────────────────────────────────
 
-async function sendTelegram(userId, chatId, text, _retryCount = 0) {
+async function sendTelegram(userId, chatId, text, _retryCount = 0, onUnconfirmed) {
   if (!TELEGRAM_BOT_TOKEN) {
     console.warn('[relay] Telegram: TELEGRAM_BOT_TOKEN not set — skipping');
     return false;
@@ -1092,7 +1093,7 @@ async function sendTelegram(userId, chatId, text, _retryCount = 0) {
     const body = await res.json().catch(() => ({}));
     const wait = ((body.parameters?.retry_after ?? 5) + 1) * 1000;
     await new Promise(r => setTimeout(r, wait));
-    return sendTelegram(userId, chatId, text, _retryCount + 1); // single retry
+    return sendTelegram(userId, chatId, text, _retryCount + 1, onUnconfirmed); // single retry
   }
   if (res.status === 401) {
     console.error('[relay] Telegram 401 Unauthorized — TELEGRAM_BOT_TOKEN is invalid or belongs to a different bot; correct the Railway env var to restore Telegram delivery');
@@ -1102,7 +1103,16 @@ async function sendTelegram(userId, chatId, text, _retryCount = 0) {
     console.warn(`[relay] Telegram send failed: ${res.status}`);
     return false;
   }
-  console.log(`[relay] Telegram delivered to ${userId} (chatId: ${chatId})`);
+  // A gateway can answer 200 without a Telegram acknowledgement. Never
+  // retry an ambiguous send here or put it in the user's sent history.
+  const ack = await res.json().catch(() => null);
+  const messageId = ack?.result?.message_id;
+  if (ack?.ok !== true || !Number.isSafeInteger(messageId) || messageId <= 0) {
+    console.error('[relay] Telegram sendMessage missing a valid delivery acknowledgement');
+    if (ack?.ok !== false) onUnconfirmed?.();
+    return false;
+  }
+  console.log('[relay] Telegram delivery acknowledged');
   return true;
 }
 
@@ -3109,6 +3119,7 @@ async function processTripwireTriggeredEvent(event, deps = {}) {
 
     const channels = Array.isArray(sub.channels) ? sub.channels : [];
     const deliveredChannels = [];
+    let telegramUnconfirmed = false;
     let webhookCapReached = false;
     let webhookCapUnavailable = false;
     let nonCappedChannelAttempted = false;
@@ -3129,7 +3140,7 @@ async function processTripwireTriggeredEvent(event, deps = {}) {
             engagementTagsFor(ch, 'alert'),
           );
         } else if (ch.channelType === 'telegram' && ch.chatId) {
-          ok = await sendTelegramFn(userId, ch.chatId, content.text);
+          ok = await sendTelegramFn(userId, ch.chatId, content.text, 0, () => { telegramUnconfirmed = true; });
         } else if (ch.channelType === 'slack' && ch.webhookEnvelope) {
           ok = await sendSlackFn(userId, ch.webhookEnvelope, content.text, ch);
         } else if (ch.channelType === 'discord' && ch.webhookEnvelope) {
@@ -3196,6 +3207,9 @@ async function processTripwireTriggeredEvent(event, deps = {}) {
 
     if (deliveredChannels.length > 0) {
       sent += 1;
+    } else if (telegramUnconfirmed) {
+      // Keep the claim even if another subscriber causes an event retry.
+      continue;
     } else if (webhookCapReached && !webhookCapUnavailable && !nonCappedChannelAttempted) {
       // Plan cap reached on the only channel: keep dedup claim and do not requeue.
     } else {
@@ -3707,6 +3721,7 @@ if (require.main === module) {
 
 module.exports = {
   fetchEnabledRules,
+  drainBatchOnWake,
   processEvent,
   // Exported so the AI routing policy suite drives the real impact path.
   generateEventImpact,
