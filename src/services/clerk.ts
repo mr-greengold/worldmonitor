@@ -22,6 +22,7 @@
  */
 
 import type { Clerk } from '@clerk/clerk-js';
+import { serverAnswers } from '@/bootstrap/chunk-reload';
 import { enqueueSentryCall } from '@/bootstrap/sentry-defer';
 import type { SignupIntent } from '../../shared/signup-intent';
 import { signupIntentProps } from '../../shared/clerk-signup-intent';
@@ -56,6 +57,10 @@ import {
   SITE_DATA_BLOCKED_MESSAGE,
   SiteDataBlockedError,
 } from '../../shared/clerk-umd-loader';
+import {
+  installDetachedNodeGuards,
+  protectClerkDomFromTranslators,
+} from '../../shared/clerk-dom-safety';
 import { WEB_APP_ORIGIN } from '@/config/web-origin';
 import { isDesktopRuntime } from '@/config/desktop-runtime';
 import { canResumeBusinessInviteAfterReload } from './business-invite-storage';
@@ -392,25 +397,35 @@ export async function initClerk(options?: ClerkLoadOptions): Promise<void> {
         await loadClerkUmd(PUBLISHABLE_KEY, timeoutMs);
         const clerk = getClerkInstance();
         if (!clerk) throw new Error('[clerk] window.Clerk unavailable after load');
+        let uninstallDetachedNodeGuards: (() => void) | undefined;
+        let stopTranslatorProtection: (() => void) | undefined;
         // `clerkUICtor` is the UI controller from @clerk/ui — a runtime load()
         // option the public types don't surface, so cast the options object.
-        await clerk.load({
-          clerkUICtor: getClerkUICtor(),
-          appearance: getAppearance(),
-          localization: {
-            userButton: {
-              action__manageAccount: 'Profile & security',
+        try {
+          if (typeof Node !== 'undefined') uninstallDetachedNodeGuards = installDetachedNodeGuards();
+          if (typeof document !== 'undefined') stopTranslatorProtection = protectClerkDomFromTranslators(document);
+          await clerk.load({
+            clerkUICtor: getClerkUICtor(),
+            appearance: getAppearance(),
+            localization: {
+              userButton: {
+                action__manageAccount: 'Profile & security',
+              },
+              signUp: {
+                emailCode: { subtitle: SIGN_UP_CODE_SUBTITLE },
+              },
+              signIn: {
+                emailCode: { subtitle: SIGN_IN_CODE_SUBTITLE },
+              },
             },
-            signUp: {
-              emailCode: { subtitle: SIGN_UP_CODE_SUBTITLE },
-            },
-            signIn: {
-              emailCode: { subtitle: SIGN_IN_CODE_SUBTITLE },
-            },
-          },
-          afterSignOutUrl: getAfterSignOutUrl(),
-          ...clerkRuntimeLoadOptions(desktopRelay),
-        } as Parameters<typeof clerk.load>[0]);
+            afterSignOutUrl: getAfterSignOutUrl(),
+            ...clerkRuntimeLoadOptions(desktopRelay),
+          } as Parameters<typeof clerk.load>[0]);
+        } catch (loadErr) {
+          stopTranslatorProtection?.();
+          uninstallDetachedNodeGuards?.();
+          throw loadErr;
+        }
         clerkInstance = clerk;
         lastHydrationError = null;
         installClerkVirtualLinkGuard(window);
@@ -542,7 +557,7 @@ export function toDashboardAuthUnavailableReason(
 // Report a Clerk UI-open failure as a single handled Sentry event. The deferred
 // Sentry queue keeps @sentry/browser behind the shared scheduler, and telemetry
 // stays strictly best-effort — it must never throw into a click handler.
-function captureClerkSurfaceFailure(action: string, err: unknown, reason: string): void {
+function captureClerkSurfaceFailure(action: string, err: unknown, reason: string, serverReached?: boolean): void {
   const failure = toDashboardAuthUnavailableReason(reason, err);
   // These WebViews often cannot reach Clerk's CDN (WORLDMONITOR-T7).
   if ((failure === 'clerk_load_failed' || failure === 'clerk_load_timeout') && isChineseInAppBrowserUserAgent()) return;
@@ -570,6 +585,7 @@ function captureClerkSurfaceFailure(action: string, err: unknown, reason: string
       tags: {
         surface: 'clerk', action, reason, kind: 'auth_surface_failed',
         ...(form && { form_state: form.formState, page_translated: form.translated ? 'yes' : 'no' }),
+        ...(serverReached !== undefined && { server_reached: serverReached ? 'yes' : 'no' }),
       },
       ...(form && { contexts: { clerk_form: { ...form } } }),
       fingerprint: ['dashboard-clerk', action, reason, errorName],
@@ -594,7 +610,7 @@ function captureLateAuthForm(action: string, waitedMs: number, form: AuthFormDia
 
 export interface ClerkSurfaceFailureEffects {
   notify: (message: string) => void;
-  capture: (action: string, err: unknown, reason: string) => void;
+  capture: (action: string, err: unknown, reason: string, serverReached?: boolean) => void;
   log: (message: string, err: unknown) => void;
 }
 
@@ -606,21 +622,27 @@ const defaultSurfaceFailureEffects: ClerkSurfaceFailureEffects = {
   log: (message, err) => console.error(message, err),
 };
 
+const SERVER_UNREACHABLE_HINT = 'World Monitor is not responding either. Check your connection, then try again.';
+
 /**
  * A Sign in / Create account click that cannot open Clerk must say so. Before
  * #9396 the failure only reached the console and Sentry, so the button looked
- * dead. Exported for testing.
+ * dead. `serverReached` is set when our own server was asked too: if it does
+ * not answer, the connection failed, not a blocker. Exported for testing.
  */
 export function reportClerkSurfaceFailure(
   action: 'open-sign-in' | 'open-sign-up',
   reason: string,
   err: unknown,
   effects: ClerkSurfaceFailureEffects = defaultSurfaceFailureEffects,
+  serverReached?: boolean,
 ): void {
   effects.log(`[clerk] ${action} failed (${reason}):`, err);
-  effects.capture(action, err, reason);
+  effects.capture(action, err, reason, serverReached);
   const what = action === 'open-sign-in' ? 'Sign in' : 'Create account';
-  const hint = err instanceof SiteDataBlockedError ? SITE_DATA_BLOCKED_MESSAGE : AUTH_BLOCKED_HINT;
+  const hint = err instanceof SiteDataBlockedError ? SITE_DATA_BLOCKED_MESSAGE
+    : serverReached === false ? SERVER_UNREACHABLE_HINT
+      : AUTH_BLOCKED_HINT;
   effects.notify(`${what} could not open. ${hint}`);
 }
 
@@ -671,12 +693,49 @@ export function runClerkSurfaceOpen(
 // launcher resets the context, including an ordinary header sign-in.
 let modalIntent: SignupIntent = 'other';
 
+function closeClerkModal(which: 'sign-in' | 'sign-up'): void {
+  try {
+    if (which === 'sign-in') clerkInstance?.closeSignIn?.();
+    else clerkInstance?.closeSignUp?.();
+  } catch {
+    /* The opposite modal may never have mounted or UI components may not be attached yet. */
+  }
+}
+
+function waitForClerkModalUnmount(signal?: AbortSignal): Promise<void> {
+  const deadline = performance.now() + SIGN_IN_REOPEN_MAX_WAIT_MS;
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const poll = (): void => {
+      if (done || signal?.aborted || !document.querySelector(CLERK_AUTH_SURFACE_SELECTOR) || performance.now() >= deadline) {
+        finish();
+        return;
+      }
+      scheduleClerkSurfaceRetry(poll);
+    };
+    if (signal?.aborted) return finish();
+    signal?.addEventListener('abort', finish, { once: true });
+    scheduleClerkSurfaceRetry(poll);
+  });
+}
+
 function openLoadedClerkSignIn(source: SignupIntent = 'other'): void {
   modalIntent = source;
   // Never pass withSignUp here. Under strict enumeration protection the served
   // Clerk UI turns an unknown email into a "no account found" notice instead of a
   // sign-up, and hides the footer Sign up link that new visitors need.
   clerkInstance?.openSignIn({ appearance: getAppearance(), ...signupIntentProps(source) });
+}
+
+function openLoadedClerkSignUp(source: SignupIntent = 'other'): void {
+  modalIntent = source;
+  clerkInstance?.openSignUp({ appearance: getAppearance(), ...signupIntentProps(source) });
 }
 
 const CLERK_MODAL_SELECTOR = '.cl-modalBackdrop, .cl-modal, [data-clerk-component="SignIn"]';
@@ -757,6 +816,7 @@ export function registerDashboardReloadGuard(guard: () => boolean): () => void {
 
 let currentSurfaceAttempt: AbortController | undefined;
 let pendingRetry: AbortSignal | undefined;
+let pendingSwitch: AbortSignal | undefined;
 
 function openClerkSurface(
   action: 'open-sign-in' | 'open-sign-up',
@@ -773,6 +833,7 @@ function openClerkSurface(
   };
   const endRetry = () => {
     if (pendingRetry === signal) pendingRetry = undefined;
+    if (pendingSwitch === signal) pendingSwitch = undefined;
   };
   // With no key and nothing loaded, Clerk will never load.
   if (!clerkInstance && !PUBLISHABLE_KEY) {
@@ -782,10 +843,7 @@ function openClerkSurface(
   const signingIn = action === 'open-sign-in';
   const open = signingIn
     ? () => openLoadedClerkSignIn(source)
-    : () => {
-      modalIntent = source;
-      clerkInstance?.openSignUp({ appearance: getAppearance(), ...signupIntentProps(source) });
-    };
+    : () => openLoadedClerkSignUp(source);
   // Distinct reasons so Sentry can tell the "components not attached" race
   // (the surface open threw) apart from a "Clerk bundle never loaded" failure
   // (initClerk rejected: dynamic-import 4xx/5xx, transient network) — querying
@@ -794,6 +852,29 @@ function openClerkSurface(
     endRetry();
     if (signal.aborted) return;
     reportClerkSurfaceFailure(action, reason, err);
+  };
+  // Clerk never loaded, so its hosted page cannot be offered. Say whether the
+  // connection or a blocker is the likely cause, and let the visitor retry.
+  const onLoadFail = async (err: unknown): Promise<void> => {
+    endRetry();
+    if (signal.aborted) return;
+    // The probe is same-origin, and the desktop app answers it from its own bundle.
+    const serverReached = err instanceof SiteDataBlockedError || isDesktopRuntime()
+      ? undefined
+      : await serverAnswers();
+    reportClerkSurfaceFailure(action, 'clerk-load-failed', err, {
+      ...defaultSurfaceFailureEffects,
+      notify: (message) => {
+        // While the probe ran, the visitor may have started again or a slow
+        // preload may have signed them in. The failure is still captured.
+        if (typeof document === 'undefined' || signal.aborted || clerkInstance?.user) return;
+        const notice = showToast(message, LATE_AUTH_FORM_WAIT_MS, {
+          label: 'Try again',
+          onClick: () => { if (!clerkInstance?.user) void openClerkSurface(action, source); },
+        }, /* preserveAction */ true);
+        signal.addEventListener('abort', () => notice.remove(), { once: true });
+      },
+    }, serverReached);
   };
   const openAndCheckForm = async (): Promise<void> => {
     if (signal.aborted) return;
@@ -854,10 +935,7 @@ function openClerkSurface(
       pendingRetry = signal;
       // Clerk may still own the modal even if no controls mounted. Wait for
       // its exit animation before reopening, as for the code-card switches.
-      try {
-        if (signingIn) clerkInstance?.closeSignIn();
-        else clerkInstance?.closeSignUp();
-      } catch { /* The failed modal may never have mounted. */ }
+      closeClerkModal(signingIn ? 'sign-in' : 'sign-up');
       const deadline = performance.now() + SIGN_IN_REOPEN_MAX_WAIT_MS;
       const reopen = () => {
         if (stale()) return endRetry();
@@ -951,6 +1029,21 @@ function openClerkSurface(
       showRecovery(`${signingIn ? 'Sign in' : 'Create account'} is still loading…`, true);
     };
     window.addEventListener('error', onScriptError, { capture: true, signal });
+    // Close any open or in-flight opposite Clerk modal before opening. Mounting
+    // both Clerk v6 portals concurrently lets each focus trap mark the other
+    // `inert`, and waiting for an already-mounted modal to finish its async
+    // exit animation keeps readiness/dismissal checks from reading the closing
+    // surface as the new target.
+    closeClerkModal(signingIn ? 'sign-up' : 'sign-in');
+    if (route !== 'in-app-retry' && typeof document !== 'undefined' && document.querySelector(CLERK_AUTH_SURFACE_SELECTOR)) {
+      if (signingIn) pendingSwitch = signal;
+      await waitForClerkModalUnmount(signal);
+      if (signal.aborted) {
+        endRetry();
+        stopObserving();
+        return;
+      }
+    }
     const visible = await waitForClerkSurfaceOpen(open, INITIAL_AUTH_FORM_WAIT_MS, scheduleClerkSurfaceRetry, {
       signal,
       isOpen: readyOrDismissed,
@@ -1031,7 +1124,7 @@ function openClerkSurface(
       if (clerkInstance?.user) return;
       return openForRuntime();
     })
-    .catch(onFail('clerk-load-failed'));
+    .catch(onLoadFail);
 }
 
 let desktopBrowserSignIn: ((deps: import('@/services/desktop-browser-sign-in').BrowserSignInDeps) => Promise<unknown>) | null = null;
@@ -1099,7 +1192,9 @@ export function isClerkReady(): boolean {
 
 /** Dismissal watchers must ignore the gap between closing and retrying. */
 export function isClerkSignInOpen(): boolean {
-  return (!!pendingRetry && !pendingRetry.aborted) || isClerkModalOpen();
+  return (!!pendingRetry && !pendingRetry.aborted)
+    || (!!pendingSwitch && !pendingSwitch.aborted)
+    || isClerkModalOpen();
 }
 
 function isClerkModalOpen(): boolean {
@@ -1210,12 +1305,24 @@ export async function openSignInAndWait(signal?: AbortSignal): Promise<boolean> 
   if (!clerkInstance || typeof clerkInstance.openSignIn !== 'function') return false;
   // WebMCP takes over the surface, including any pending dashboard notices.
   currentSurfaceAttempt?.abort();
-  return waitForClerkSurfaceOpen(
-    openLoadedClerkSignIn,
-    CLERK_SIGN_IN_OPEN_WAIT_MS,
-    scheduleClerkSurfaceRetry,
-    { isOpen: isClerkSignInOpen, signal },
-  );
+  closeClerkModal('sign-up');
+  const needsUnmountWait = typeof document !== 'undefined' && Boolean(document.querySelector(CLERK_AUTH_SURFACE_SELECTOR));
+  const switchSignal = needsUnmountWait ? (signal ?? new AbortController().signal) : undefined;
+  if (switchSignal) pendingSwitch = switchSignal;
+  try {
+    if (needsUnmountWait) {
+      await waitForClerkModalUnmount(signal);
+      signal?.throwIfAborted();
+    }
+    return await waitForClerkSurfaceOpen(
+      openLoadedClerkSignIn,
+      CLERK_SIGN_IN_OPEN_WAIT_MS,
+      scheduleClerkSurfaceRetry,
+      { isOpen: isClerkModalOpen, signal },
+    );
+  } finally {
+    if (switchSignal && pendingSwitch === switchSignal) pendingSwitch = undefined;
+  }
 }
 
 /**

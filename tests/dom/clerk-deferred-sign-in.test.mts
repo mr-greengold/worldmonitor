@@ -66,8 +66,11 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-afterEach(() => {
-  document.querySelectorAll('.cl-modal, .toast-notification').forEach(el => el.remove());
+afterEach(async () => {
+  const { installDetachedNodeGuards, protectClerkDomFromTranslators } = await import('../../shared/clerk-dom-safety');
+  protectClerkDomFromTranslators(document)();
+  if (typeof Node !== 'undefined') installDetachedNodeGuards()();
+  document.querySelectorAll('.cl-modal, .cl-modalBackdrop, .toast-notification').forEach(el => el.remove());
   delete win.Clerk;
   delete win.__internal_ClerkUICtor;
   vi.resetModules();
@@ -512,7 +515,9 @@ describe('Sign In clicked before Clerk loads', () => {
         fake.openSignIn.mockImplementationOnce(() => {});
         await clerk.openSignIn();
         expect(retry.isConnected).toBe(false);
+        expect(fake.closeSignUp).toHaveBeenCalledOnce();
       }
+      const closesBeforeRetryClick = fake.closeSignUp.mock.calls.length;
       const resume = vi.fn(() => true);
       clerk.registerSignUpResumeHook(resume);
       await vi.advanceTimersByTimeAsync(400);
@@ -526,7 +531,7 @@ describe('Sign In clicked before Clerk loads', () => {
       }
       await vi.advanceTimersByTimeAsync(100);
       expect(resume).not.toHaveBeenCalled();
-      expect(fake.closeSignUp).toHaveBeenCalledTimes(state === 'retry' ? 1 : 0);
+      expect(fake.closeSignUp.mock.calls.length - closesBeforeRetryClick).toBe(state === 'retry' ? 1 : 0);
       expect(fake.openSignUp).toHaveBeenCalledTimes(state === 'retry' ? 2 : 1);
       expect(fake.openSignUp.mock.lastCall![0].unsafeMetadata.wmSignupIntent).toBe('follow');
     } finally {
@@ -903,5 +908,336 @@ describe('Sign In clicked before Clerk loads', () => {
     expect(clerk.isClerkReady()).toBe(false);
     expect(fake.openSignIn).not.toHaveBeenCalled();
     expect(document.querySelector('.toast-notification')?.textContent).toContain('Sign in could not open.');
+  });
+
+  describe('when the Clerk scripts never arrive', () => {
+    let scripts: HTMLScriptElement[] = [];
+    const notice = () => document.querySelector('.toast-notification');
+    const retryButton = () => document.querySelector<HTMLButtonElement>('.toast-notification-action');
+
+    /** chunk-reload.ts keeps the fetch it finds at import, so stub before importing. */
+    async function loadClerkWithServer(reachable: boolean) {
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        if (!reachable) throw new TypeError('Failed to fetch');
+        return new Response(null, { status: 200 });
+      }));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      // happy-dom fails a script inside appendChild. Browsers report it later,
+      // so hold the tags and let each test decide what happens to them.
+      scripts = [];
+      vi.spyOn(document.head, 'appendChild').mockImplementation((node) => {
+        scripts.push(node as unknown as HTMLScriptElement);
+        return node;
+      });
+      vi.useFakeTimers();
+      return import('@/services/clerk');
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ['openSignUp', 'Create account could not open.'],
+      ['openSignIn', 'Sign in could not open.'],
+    ] as const)('blames the connection, not an ad blocker, when our server is unreachable too (%s)', async (action, title) => {
+      const clerk = await loadClerkWithServer(false);
+      const opened = clerk[action]();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(scripts).toHaveLength(2);
+      expect(notice()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await opened;
+      expect(notice()?.textContent).toContain(title);
+      expect(notice()?.textContent).toContain('Check your connection');
+      expect(notice()?.textContent).not.toContain('ad blocker');
+      expect(retryButton()?.textContent).toBe('Try again');
+    });
+
+    it('still names a likely blocker when only the Clerk host fails', async () => {
+      const clerk = await loadClerkWithServer(true);
+      const opened = clerk.openSignUp();
+      await vi.advanceTimersByTimeAsync(0);
+      scripts.find(script => script.src.includes('/@clerk/ui@'))!.dispatchEvent(new Event('error'));
+      await opened;
+      expect(notice()?.textContent).toContain('ad blocker');
+      expect(notice()?.textContent).toContain('clerk.worldmonitor.app');
+      expect(retryButton()?.textContent).toBe('Try again');
+    });
+
+    it('does not ask a desktop app about a file it ships itself', async () => {
+      vi.doMock('@/config/desktop-runtime', () => ({ isDesktopRuntime: () => true }));
+      vi.doMock('@/services/clerk-desktop-relay', () => ({ installClerkDesktopRelay: () => true }));
+      try {
+        const clerk = await loadClerkWithServer(true);
+        const opened = clerk.openSignUp();
+        // The relay module loads first, so wait for the script tags before timing them out.
+        await vi.waitFor(() => expect(scripts).toHaveLength(2));
+        await vi.advanceTimersByTimeAsync(15_000);
+        await opened;
+        expect(fetch).not.toHaveBeenCalledWith('/build-hash.txt', expect.anything());
+        expect(retryButton()?.textContent).toBe('Try again');
+      } finally {
+        vi.doUnmock('@/config/desktop-runtime');
+        vi.doUnmock('@/services/clerk-desktop-relay');
+      }
+    });
+
+    it('opens the form the visitor asked for when Try again finds Clerk', async () => {
+      const clerk = await loadClerkWithServer(false);
+      const opened = clerk.openSignUp('workspace-save');
+      await vi.advanceTimersByTimeAsync(15_000);
+      await opened;
+      const fake = installFakeClerk(null);
+      retryButton()!.click();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fake.openSignUp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        unsafeMetadata: { wmSignupIntent: 'workspace-save' },
+      }));
+      expect(fake.openSignIn).not.toHaveBeenCalled();
+      expect(notice()).toBeNull();
+    });
+
+    it('shows no failure notice when the preload signs the visitor in during the server probe', async () => {
+      const clerk = await loadClerkWithServer(true);
+      let answer!: (response: Response) => void;
+      vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      const fake = installFakeClerk({ id: 'user_1' });
+      let finishLoad!: () => void;
+      fake.load.mockImplementationOnce(() => new Promise<void>((resolve) => { finishLoad = resolve; }));
+      const preload = clerk.initClerk({ freshTimeout: false });
+      const opened = clerk.openSignUp();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(fetch).toHaveBeenCalledWith('/build-hash.txt', expect.anything());
+      finishLoad();
+      await preload;
+      answer(new Response(null, { status: 200 }));
+      await opened;
+      expect(notice()).toBeNull();
+    });
+
+    it('still reports the failure when another attempt starts during the server probe', async () => {
+      const clerk = await loadClerkWithServer(true);
+      const captureException = vi.fn();
+      const sentry = await import('@/bootstrap/sentry-defer');
+      vi.spyOn(sentry, 'enqueueSentryCall').mockImplementation((call) => { call({ captureException } as never); });
+      let answer!: (response: Response) => void;
+      vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      const first = clerk.openSignUp();
+      await vi.advanceTimersByTimeAsync(0);
+      scripts.find(script => script.src.includes('/@clerk/ui@'))!.dispatchEvent(new Event('error'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledWith('/build-hash.txt', expect.anything());
+      installFakeClerk(null);
+      const second = clerk.openSignIn();
+      answer(new Response(null, { status: 200 }));
+      await first;
+      await second;
+      expect(captureException).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+        tags: expect.objectContaining({ action: 'open-sign-up', reason: 'clerk-load-failed', server_reached: 'yes' }),
+      }));
+      expect(notice()).toBeNull();
+    });
+
+    it('drops an old failure notice when the visitor starts again elsewhere', async () => {
+      const clerk = await loadClerkWithServer(false);
+      const first = clerk.openSignUp();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await first;
+      expect(retryButton()).not.toBeNull();
+      const second = clerk.openSignIn();
+      expect(notice()).toBeNull();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await second;
+      expect(document.querySelectorAll('.toast-notification')).toHaveLength(1);
+      expect(notice()?.textContent).toContain('Sign in could not open.');
+    });
+  });
+});
+
+describe('dashboard Clerk translator isolation and modal switch safety', () => {
+  it('protects Clerk roots from translators during initClerk and recovers detached removeChild only inside Clerk', async () => {
+    const fake = installFakeClerk(null);
+    const clerkContainer = document.createElement('div');
+    clerkContainer.id = 'clerk-components';
+    fake.load.mockImplementationOnce(async () => {
+      document.body.append(clerkContainer);
+    });
+    const clerk = await import('@/services/clerk');
+    const mixedWrapper = document.createElement('div');
+    const firstPartySibling = document.createElement('div');
+    const siblingOrphan = document.createTextNode('sibling-moved');
+    const backdrop = document.createElement('div');
+    backdrop.className = 'cl-modalBackdrop';
+    const step = document.createElement('div');
+    step.setAttribute('data-localization-key', 'signIn.start.title');
+    const translatedText = document.createTextNode('Sign in');
+    const fontWrapper = document.createElement('font');
+    step.append(translatedText);
+    backdrop.append(step);
+    mixedWrapper.append(firstPartySibling, backdrop);
+    const appDiv = document.createElement('div');
+    const appOrphan = document.createTextNode('moved');
+    const otherDiv = document.createElement('div');
+    otherDiv.append(appOrphan, siblingOrphan);
+    try {
+      await clerk.initClerk();
+      await vi.waitFor(() => expect(clerkContainer.getAttribute('translate')).toBe('no'));
+
+      document.body.append(mixedWrapper, appDiv);
+      await vi.waitFor(() => expect(backdrop.getAttribute('translate')).toBe('no'));
+      expect(mixedWrapper.getAttribute('translate')).toBeNull();
+      expect(firstPartySibling.getAttribute('translate')).toBeNull();
+      expect(appDiv.getAttribute('translate')).toBeNull();
+
+      // Simulate Chrome Translate moving Clerk's text node into a <font> wrapper
+      // before Clerk's React tree calls step.removeChild(translatedText).
+      fontWrapper.append(translatedText);
+      step.append(fontWrapper);
+      expect(() => step.removeChild(translatedText)).not.toThrow();
+
+      // First-party siblings in the same container and unrelated dashboard DOM
+      // must keep native NotFoundError behavior.
+      expect(() => firstPartySibling.removeChild(siblingOrphan)).toThrow(/not a child/i);
+      expect(() => appDiv.removeChild(appOrphan)).toThrow(/not a child/i);
+    } finally {
+      clerkContainer.remove();
+      mixedWrapper.remove();
+      appDiv.remove();
+    }
+  });
+
+  it('disconnects translator protection and restores Node.prototype if clerk.load fails, then installs a fresh observer on retry', async () => {
+    const originalRemoveChild = Node.prototype.removeChild;
+    const fake = installFakeClerk(null);
+    fake.load.mockRejectedValueOnce(new Error('load failed'));
+    const clerk = await import('@/services/clerk');
+    await expect(clerk.initClerk()).rejects.toThrow('load failed');
+    expect(Node.prototype.removeChild).toBe(originalRemoveChild);
+
+    const stray = document.createElement('div');
+    stray.setAttribute('data-localization-key', 'signIn.start.title');
+    const postRetry = document.createElement('div');
+    postRetry.className = 'cl-modalBackdrop';
+    document.body.append(stray);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(stray.getAttribute('translate')).toBeNull();
+
+      await clerk.initClerk();
+      expect(stray.getAttribute('translate')).toBe('no');
+
+      document.body.append(postRetry);
+      await vi.waitFor(() => expect(postRetry.getAttribute('translate')).toBe('no'));
+    } finally {
+      stray.remove();
+      postRetry.remove();
+    }
+  });
+
+  it('closes the opposite Clerk modal before opening sign-in or sign-up to prevent mutual inert deadlock', async () => {
+    const events: string[] = [];
+    const fake = installFakeClerk(null);
+    fake.closeSignUp.mockImplementation(() => {
+      events.push('closeSignUp');
+      document.querySelector('.cl-modal')?.remove();
+    });
+    fake.closeSignIn.mockImplementation(() => {
+      events.push('closeSignIn');
+      document.querySelector('.cl-modal')?.remove();
+    });
+    fake.openSignIn.mockImplementation(() => {
+      events.push('openSignIn');
+      mountForm();
+    });
+    fake.openSignUp.mockImplementation(() => {
+      events.push('openSignUp');
+      mountForm();
+    });
+    const clerk = await import('@/services/clerk');
+    await clerk.initClerk();
+
+    await clerk.openSignUp('workspace-save');
+    expect(events).toEqual(['closeSignIn', 'openSignUp']);
+
+    events.length = 0;
+    await clerk.openSignIn('other');
+    expect(events).toEqual(['closeSignUp', 'openSignIn']);
+
+    events.length = 0;
+    await clerk.openSignInAndWait();
+    expect(events).toEqual(['closeSignUp', 'openSignIn']);
+  });
+
+  it('waits for a mounted opposite modal exit animation before opening the target modal', async () => {
+    const events: string[] = [];
+    const fake = installFakeClerk(null);
+    const signUpBackdrop = document.createElement('div');
+    signUpBackdrop.className = 'cl-modalBackdrop';
+    const signUpInput = document.createElement('input');
+    Object.defineProperty(signUpInput, 'getClientRects', { value: () => [{}] });
+    signUpBackdrop.append(signUpInput);
+    fake.openSignUp.mockImplementationOnce(() => {
+      events.push('openSignUp');
+      document.body.append(signUpBackdrop);
+    });
+    fake.closeSignUp.mockImplementationOnce(() => {
+      events.push('closeSignUp');
+      setTimeout(() => {
+        events.push('signUpUnmounted');
+        signUpBackdrop.remove();
+      }, 100);
+    });
+    fake.openSignIn.mockImplementationOnce(() => {
+      events.push('openSignIn');
+      setTimeout(() => {
+        events.push('signInMounted');
+        mountForm();
+      }, 1000);
+    });
+    const clerk = await import('@/services/clerk');
+    await clerk.initClerk();
+    vi.useFakeTimers();
+    try {
+      await clerk.openSignUp('workspace-save');
+      const switchPromise = clerk.openSignIn('other');
+      expect(events).toEqual(['openSignUp', 'closeSignUp']);
+      expect(clerk.isClerkSignInOpen()).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(150);
+      await switchPromise;
+      expect(events).toEqual(['openSignUp', 'closeSignUp', 'signUpUnmounted', 'openSignIn']);
+      // Old modal left, new sign-in form has not mounted yet (> 750ms MCP grace).
+      await vi.advanceTimersByTimeAsync(800);
+      expect(document.querySelectorAll('.cl-modal')).toHaveLength(0);
+      expect(clerk.isClerkSignInOpen()).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(250);
+      expect(events).toEqual(['openSignUp', 'closeSignUp', 'signUpUnmounted', 'openSignIn', 'signInMounted']);
+      expect(document.querySelectorAll('.cl-modal')).toHaveLength(1);
+      expect(clerk.isClerkSignInOpen()).toBe(true);
+
+      // Once the mounted sign-in modal is dismissed, isClerkSignInOpen clears.
+      document.querySelector('.cl-modal')!.remove();
+      expect(clerk.isClerkSignInOpen()).toBe(false);
+    } finally {
+      signUpBackdrop.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still opens sign-in if closing the opposite modal throws before UI components attach', async () => {
+    const fake = installFakeClerk(null);
+    fake.closeSignUp.mockImplementationOnce(() => {
+      throw new Error('Clerk was not loaded with Ui components');
+    });
+    const clerk = await import('@/services/clerk');
+    await clerk.initClerk();
+
+    await clerk.openSignIn();
+    expect(fake.closeSignUp).toHaveBeenCalledOnce();
+    expect(fake.openSignIn).toHaveBeenCalledOnce();
   });
 });

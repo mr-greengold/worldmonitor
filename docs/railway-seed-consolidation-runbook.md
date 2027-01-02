@@ -1404,7 +1404,7 @@ last-good observations with an unavailable source status.
 | **Replaces** | 6 services |
 | **Net savings** | 5 slots |
 | **Members** | BIS Data (12h), CBR Rates (daily), BoC Valet (daily), StatCan WDS (daily), China Macro (36h), China Release Calendar (36h), China Policy Events (6h), BIS Extended (12h), BLS Series (daily), Eurostat (daily), Eurostat House Prices (7d), Eurostat Government Debt (2d), Eurostat Industrial Production (daily), IMF Macro (30d), National Debt (30d), National Debt Treasury anchor (daily; first at 10:00, second at 08:00 and 09:00), FAO FFPI (daily), World Bank External Debt (30d), BIS LBS (7d), FATF Listing (30d), Education Attainment (7d), World CPI IMF (daily), World CPI Eurostat (daily), World CPI JP e-Stat (daily), World CPI AU ABS (daily) |
-| **Wall budget** | 550 seconds, with bounded parallel freshness prefetch. The runner defers a section when its timeout plus 10-second kill grace cannot fit, leaving time for the scheduler's bounded acknowledgement before Railway's 600-second limit. Physical Premiums leads 08:00 and 09:00 with the National Debt Treasury anchor second; Education leads Sunday 08:00 with the Treasury anchor second and Physical third. At 10:00, the Treasury anchor leads, then one macro member according to the persistent `bundle:turn:macro` cursor, followed by Physical and the remaining rotated members. The existing scheduler lease prevents overlapping rotation turns; completed failed runs advance the cursor too. Every macro member, including never-seeded food feeds, therefore receives a first admission slot within one rotation, even if earlier members repeatedly time out. Completed members skip through their interval gates. Apply the updated source-controlled cron only during an approved Railway rollout. |
+| **Wall budget** | 550 seconds, with bounded parallel freshness prefetch. The runner defers a section when its timeout plus 10-second kill grace cannot fit, leaving time for the scheduler's bounded acknowledgement before Railway's 600-second limit. Physical Premiums leads 08:00 and 09:00 with the National Debt Treasury anchor second; Education leads Sunday 08:00 with the Treasury anchor second and Physical third. At 10:00, the Treasury anchor leads, then one macro member according to the persistent `bundle:turn:macro` cursor, followed by Physical and the remaining rotated members. The existing scheduler lease prevents overlapping rotation turns; completed failed runs advance the cursor too. Every macro member, including never-seeded food feeds, therefore receives a first admission slot within one rotation, even if earlier members repeatedly time out. Completed members skip through their interval gates. A member whose source failed twice in a row (`GRACEFUL_FAIL` or `PUBLISH_BLOCKED`) gets one attempt per UTC day until it succeeds. The other ticks log `status=BACKOFF` and count it as skipped. A new build does not lift the pause. To retry sooner, delete `bundle:section-failure:macro:<member>`. Crashes and timeouts are never paused. Apply the updated source-controlled cron only during an approved Railway rollout. |
 
 ### Bundle 9: seed-bundle-health
 
@@ -1737,9 +1737,14 @@ successful fetches, explicitly located candidate stories, storage omissions
 and resulting local records. An item can repeat on successive runs. A fetch
 does not guarantee freshness or a usable report. Check source timestamps and
 gaps in coverage separately. A candidate's state disambiguates an explicit
-site. Syndicated or out-of-area stories can still be misplaced. Long identical
-headlines in one state and UTC hour share an evidence key. Paraphrases can
-still duplicate an incident. Validate these cases before public rollout.
+site. Syndicated or out-of-area stories can still be misplaced. Reports
+from different local stations join one incident when they name the same city or
+county within six hours and their headlines support the same event. Conflicting
+sites, event types, victims or ages keep them separate. Two fatal events of one
+type in one city can still merge when neither headline states a difference.
+Copies that differ only in end punctuation, attribution or day count as one
+source. CBS and state agency reports never join a local story. Other paraphrases
+can still duplicate an incident. Validate these cases before public rollout.
 
 To refresh the geographic index, download the 2024 national place and county
 files from the [Census Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.2024.html).
